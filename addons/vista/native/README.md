@@ -33,6 +33,27 @@ the engine's own random numbers, sin and cos), so a map is the same with or with
 The library says which version of the kernels it holds (`version()`, 7 now); the scripts
 also accept a version 2 to 6 library, and then do in GDScript what that version lacks.
 
+`check.gd` in this folder checks a library where it was built, with nothing but the
+addon: that it loads in that Godot, and that erosion, distance fields, blurs, rays and
+brushes give the GDScript's numbers on a small made-up map.
+
+```
+godot --headless --path <a project with the addon> --import
+godot --headless --path <that project> -s addons/vista/native/check.gd     # exit code 0: all the same
+```
+
+`.github/workflows/native.yml` does both on GitHub whenever this folder changes: it
+builds the debug and release libraries for Linux, Windows (cross-compiled with MinGW, as
+the ones kept here) and macOS (universal), keeps them with the run for download, and runs
+`check.gd` with Godot 4.7 on a Linux, a Windows and a macOS machine. The macOS library is
+not kept in this folder yet: take it from a run's downloads, put it in `bin/` and add
+
+```
+macos.debug = "res://addons/vista/native/bin/libvista_native.macos.template_debug.universal.dylib"
+macos.release = "res://addons/vista/native/bin/libvista_native.macos.template_release.universal.dylib"
+```
+
+to `vista_native.gdextension`.
 
 Placing draws its random numbers from the engine's own RandomNumberGenerator in the order
 the GDScript draws them (GDScript works out a call's arguments before the value the call

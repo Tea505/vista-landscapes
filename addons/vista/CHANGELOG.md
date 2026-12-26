@@ -75,3 +75,8 @@ builds from before version 0. They say in what order things were made, nothing m
   as long as before there (about 3.4 s), both cores being busy already; not yet measured
   on a computer with more. As they were: the list of patches made up front (0.2 s) and
   the collision shapes of trunks and rocks.
+- **2026-12-26** `addons/vista/native/check.gd` checks a built library with nothing but
+  the addon: that it loads, and that erosion, distance fields, blurs, rays and brushes
+  match the GDScript. `.github/workflows/native.yml` builds the library for Linux,
+  Windows and macOS on GitHub when the native folder or the core scripts change, and
+  runs that check on a machine of each.
