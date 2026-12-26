@@ -1,0 +1,84 @@
+# Exports a small game that uses the addon, for Linux and for Windows, runs the exported
+# game and checks that the native library kept in the repository loads in it, that a
+# landscape is built and that the ground's textures stay compressed.
+# (.github/export_check holds that game: one scene and its script.)
+name: Export check
+
+on:
+  push:
+    paths:
+      - "addons/vista/native/bin/**"
+      - "addons/vista/native/vista_native.gdextension"
+      - ".github/export_check/**"
+      - ".github/workflows/export.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  GODOT_VERSION: 4.7-stable
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  export:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux
+            os: ubuntu-22.04
+            godot_zip: linux.x86_64.zip
+            godot_bin: Godot_v4.7-stable_linux.x86_64
+            preset: Linux
+            out: out/check.x86_64
+            run: out/check.x86_64
+          - name: windows
+            os: windows-latest
+            godot_zip: win64.exe.zip
+            godot_bin: Godot_v4.7-stable_win64_console.exe
+            preset: Windows Desktop
+            out: out/check.exe
+            run: out/check.console.exe
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch Godot and its export templates
+        run: |
+          curl -fsSL -o godot.zip "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_${{ matrix.godot_zip }}"
+          curl -fsSL -o templates.tpz "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_export_templates.tpz"
+          mkdir godot
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            7z x -y godot.zip -ogodot > /dev/null
+            7z x -y templates.tpz -otpl > /dev/null
+            dest="$APPDATA/Godot/export_templates/${GODOT_VERSION/-/.}"
+          else
+            unzip -q godot.zip -d godot
+            unzip -q templates.tpz -d tpl
+            dest="$HOME/.local/share/godot/export_templates/${GODOT_VERSION/-/.}"
+          fi
+          mkdir -p "$dest"
+          cp tpl/templates/* "$dest/"
+          ls "$dest" | head -5
+
+      - name: Export the check game
+        run: |
+          mkdir -p project/addons project/out
+          cp -R addons/vista project/addons/vista
+          cp .github/export_check/* project/
+          "godot/${{ matrix.godot_bin }}" --headless --path project --import || true
+          "godot/${{ matrix.godot_bin }}" --headless --path project --export-release "${{ matrix.preset }}" "${{ matrix.out }}" 2>&1 | tee export.log
+          ls -l project/out
+
+      - name: Run the exported game
+        run: |
+          cd project
+          "./${{ matrix.run }}" --headless 2>&1 | tee ../run.log
+          cd ..
+          grep -q "EXP ok" run.log
+          if grep -E "^(ERROR|SCRIPT ERROR)" run.log; then exit 1; fi

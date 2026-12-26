@@ -146,3 +146,7 @@ quoted in the guide or in the code; where an entry below names one, it is such a
   the landscape took to build, and every report is also kept under its date in
   `user://vista_reports`. `--vista-shots` saves three pictures of the game from places
   on the lap in `user://vista_shots`.
+- **2026-12-26** `.github/workflows/export.yml` exports a small game that uses the addon
+  for Linux and for Windows, runs it, and checks that the library kept in the repository
+  loads in the exported game, that a landscape is built and that the ground's textures
+  stay compressed.
