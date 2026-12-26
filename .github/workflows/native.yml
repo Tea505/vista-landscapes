@@ -1,6 +1,9 @@
 # Builds the native library (addons/vista/native) for Linux, Windows and macOS, and runs
 # addons/vista/native/check.gd with Godot on each: the library must load there and give
 # the GDScript's numbers to the last bit.
+#
+# Each platform is a chain of its own, so that one of them waiting for a machine (macOS
+# runners can be scarce) does not hold up the others.
 name: Native library
 
 on:
@@ -24,9 +27,14 @@ env:
   # godot-cpp as the libraries in the repository were built with
   GODOT_CPP_REF: 7d69bf214ce5f4bd2a75ce9047f606bdd536e679
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
-  build:
-    name: Build (${{ matrix.platform }})
+  # Linux and macOS: built and checked on the same machine.
+  native:
+    name: ${{ matrix.platform }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -35,12 +43,70 @@ jobs:
           - platform: linux
             os: ubuntu-22.04
             args: ""
-          - platform: windows
-            os: ubuntu-22.04
-            args: ""
+            godot_zip: linux.x86_64.zip
+            godot_bin: Godot_v4.7-stable_linux.x86_64
           - platform: macos
             os: macos-latest
             args: "arch=universal"
+            godot_zip: macos.universal.zip
+            godot_bin: Godot.app/Contents/MacOS/Godot
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch godot-cpp
+        uses: actions/checkout@v4
+        with:
+          repository: godotengine/godot-cpp
+          ref: ${{ env.GODOT_CPP_REF }}
+          path: godot-cpp-src
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build
+        run: |
+          python -m pip install scons
+          mv godot-cpp-src addons/vista/godot-cpp
+          cd addons/vista/native
+          rm -f bin/*.${{ matrix.platform }}.*
+          for target in template_debug template_release; do
+            scons platform=${{ matrix.platform }} target=$target api_version=4.7 build_profile=build_profile.json ${{ matrix.args }}
+          done
+          ls -l bin
+          rm -rf ../godot-cpp
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vista-native-${{ matrix.platform }}
+          path: addons/vista/native/bin/*.${{ matrix.platform }}.*
+          if-no-files-found: error
+
+      - name: List the macOS library in the extension file
+        if: matrix.platform == 'macos'
+        run: |
+          cat >> addons/vista/native/vista_native.gdextension <<'LINES'
+          macos.debug = "res://addons/vista/native/bin/libvista_native.macos.template_debug.universal.dylib"
+          macos.release = "res://addons/vista/native/bin/libvista_native.macos.template_release.universal.dylib"
+          LINES
+
+      - name: Check the library against the GDScript
+        run: |
+          curl -fsSL -o godot.zip "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_${{ matrix.godot_zip }}"
+          mkdir godot
+          unzip -q godot.zip -d godot
+          mkdir -p project/addons
+          cp -R addons/vista project/addons/vista
+          printf 'config_version=5\n\n[application]\n\nconfig/name="Vista check"\n' > project/project.godot
+          "godot/${{ matrix.godot_bin }}" --headless --path project --import || true
+          "godot/${{ matrix.godot_bin }}" --headless --path project -s addons/vista/native/check.gd 2>&1 | tee check.log
+          grep -q "check: all the same" check.log
+
+  # Windows: cross-compiled with MinGW on Linux, as the libraries kept in the repository
+  # are, then checked on a Windows machine.
+  windows-build:
+    name: windows (build)
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
 
@@ -55,88 +121,45 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install SCons
-        run: python -m pip install scons
-
-      - name: Install MinGW
-        if: matrix.platform == 'windows'
+      - name: Build
         run: |
+          python -m pip install scons
           sudo apt-get update
           sudo apt-get install -y g++-mingw-w64-x86-64-posix
-
-      - name: Build
-        working-directory: addons/vista/native
-        run: |
-          rm -f bin/*.${{ matrix.platform }}.*
+          cd addons/vista/native
+          rm -f bin/*.windows.*
           for target in template_debug template_release; do
-            scons platform=${{ matrix.platform }} target=$target api_version=4.7 build_profile=build_profile.json ${{ matrix.args }}
+            scons platform=windows target=$target api_version=4.7 build_profile=build_profile.json
           done
           ls -l bin
 
       - uses: actions/upload-artifact@v4
         with:
-          name: vista-native-${{ matrix.platform }}
-          path: addons/vista/native/bin/*.${{ matrix.platform }}.*
+          name: vista-native-windows
+          path: addons/vista/native/bin/*.windows.*
           if-no-files-found: error
 
-  check:
-    name: Check (${{ matrix.platform }})
-    needs: build
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: linux
-            os: ubuntu-22.04
-            godot_zip: linux.x86_64.zip
-            godot_bin: Godot_v4.7-stable_linux.x86_64
-          - platform: windows
-            os: windows-latest
-            godot_zip: win64.exe.zip
-            godot_bin: Godot_v4.7-stable_win64_console.exe
-          - platform: macos
-            os: macos-latest
-            godot_zip: macos.universal.zip
-            godot_bin: Godot.app/Contents/MacOS/Godot
-    defaults:
-      run:
-        shell: bash
+  windows-check:
+    name: windows (check)
+    needs: windows-build
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
 
       - name: Take the library just built
         uses: actions/download-artifact@v4
         with:
-          name: vista-native-${{ matrix.platform }}
+          name: vista-native-windows
           path: addons/vista/native/bin
-
-      - name: List the macOS library in the extension file
-        if: matrix.platform == 'macos'
-        run: |
-          cat >> addons/vista/native/vista_native.gdextension <<'LINES'
-          macos.debug = "res://addons/vista/native/bin/libvista_native.macos.template_debug.universal.dylib"
-          macos.release = "res://addons/vista/native/bin/libvista_native.macos.template_release.universal.dylib"
-          LINES
-
-      - name: Fetch Godot
-        run: |
-          curl -fsSL -o godot.zip "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_${{ matrix.godot_zip }}"
-          mkdir godot
-          unzip -q godot.zip -d godot
-          ls godot
-
-      - name: Make a project with the addon
-        run: |
-          mkdir -p project/addons
-          cp -R addons/vista project/addons/vista
-          printf 'config_version=5\n\n[application]\n\nconfig/name="Vista check"\n' > project/project.godot
-
-      - name: Import
-        run: |
-          "godot/${{ matrix.godot_bin }}" --headless --path project --import || true
 
       - name: Check the library against the GDScript
         run: |
-          "godot/${{ matrix.godot_bin }}" --headless --path project -s addons/vista/native/check.gd 2>&1 | tee check.log
+          curl -fsSL -o godot.zip "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_win64.exe.zip"
+          7z x -y godot.zip -ogodot > /dev/null
+          ls godot
+          mkdir -p project/addons
+          cp -R addons/vista project/addons/vista
+          printf 'config_version=5\n\n[application]\n\nconfig/name="Vista check"\n' > project/project.godot
+          "godot/Godot_v${GODOT_VERSION}_win64_console.exe" --headless --path project --import || true
+          "godot/Godot_v${GODOT_VERSION}_win64_console.exe" --headless --path project -s addons/vista/native/check.gd 2>&1 | tee check.log
           grep -q "check: all the same" check.log
