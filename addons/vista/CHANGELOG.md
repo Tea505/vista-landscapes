@@ -103,3 +103,19 @@ quoted in the guide or in the code; where an entry below names one, it is such a
 - **2026-12-26** The full comparison of the library with the GDScript is part of the
   addon (`addons/vista/native/compare.gd`, the demo's `tests/native.gd` before) and
   runs on GitHub on Linux, Windows and macOS with the quick check.
+- **2026-12-26** The ground's pictures are held compressed on the graphics card. The
+  colours and the normal maps of the eight grounds were compressed at every load and then
+  compared with each other; one has four channels and the other two, so they never
+  matched, both were unpacked again, and the two arrays were held uncompressed: about
+  90 MB where 22 are needed, and the compressing was for nothing. An exported game has no
+  compressor at all, and printed sixteen errors at every load. The bundled pictures are
+  now imported compressed (BC7 for colour with height, BC5 for the normal maps, with
+  their smaller copies) and used as they come. In a render the ground's brightness is
+  within 0.5 of 255 of what it was (plain BC3 made it 3% darker, hence BC7). A picture of
+  your own beside the bundled ones leaves that array uncompressed, as before; sixteen of
+  your own are compressed in the editor. On two slow cores the demo map builds in about
+  2.3 s where it took 3.3 s.
+- **2026-12-26** Checked in an exported game (Linux): the library loads, the land and
+  everything on it come out the same to the last number as in the editor, and nothing is
+  reported as an error. That is how the uncompressed ground was found. Windows and macOS
+  exports have not been tried.

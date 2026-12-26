@@ -60,9 +60,9 @@ The gallery has three sections: **Earth** (the twelve above), **Never were** (be
 | Frostspire | A frozen waste of ice-blue stone spires and crystals standing in the snow, a pale planet and a green aurora over it |
 | Glimmer jungle | A jungle after dark, lit by its own plants: glowing undergrowth, drifting sparks and a river under a great moon |
 | Rust mesas | Red table mountains under a ringed planet, a dry river bed between them and a few thorn trees holding on |
-| Aurora taiga (2.49) | Snowbound conifer woods on a winter night, lantern trees burning amber among them and green curtains of light overhead |
-| Crater groves (2.49) | Green wooded country pocked with old craters, a pond in the bottom of each, under two moons |
-| Bone desert (2.49) | A bleached desert of pale mesas and dead trees at noon, stone spires and a ringed world in a white sky |
+| Aurora taiga | Snowbound conifer woods on a winter night, lantern trees burning amber among them and green curtains of light overhead |
+| Crater groves | Green wooded country pocked with old craters, a pond in the bottom of each, under two moons |
+| Bone desert | A bleached desert of pale mesas and dead trees at noon, stone spires and a ringed world in a white sky |
 
 Each is made only of settings you can change yourself in the **Vista Biome** panel, so they are starting points, not fixed sets. See *Biomes that do not exist* below.
 

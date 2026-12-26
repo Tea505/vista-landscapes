@@ -169,40 +169,83 @@ static func _layer_images(user_albedo: Array, user_normal: Array, size: int = 10
 		if i < user_normal.size() and user_normal[i] is Texture2D:
 			n = _image_from(user_normal[i], size, false)
 		if a == null:
-			a = _image_from(_bundled(i, 0, have), size, false)
+			a = _as_imported(_bundled(i, 0, have), size, compress)
 		if n == null:
-			n = _image_from(_bundled(i, 1, have), size, false)
+			n = _as_imported(_bundled(i, 1, have), size, compress)
 		if a == null:
 			a = Image.create_empty(size, size, false, Image.FORMAT_RGBA8)
 			a.fill(Color(0.4, 0.4, 0.35, 0.5))
 		if n == null:
 			n = Image.create_empty(size, size, false, Image.FORMAT_RGBA8)
 			n.fill(Color(0.5, 0.5, 1.0, 1.0))
-		a.generate_mipmaps()
-		n.generate_mipmaps()
+		if not a.has_mipmaps():
+			a.generate_mipmaps()
+		if not n.has_mipmaps():
+			n.generate_mipmaps()
 		albs.append(a)
 		nrms.append(n)
 	# the mean of each layer's height picture (the alpha of its albedo), from its smallest mipmap
 	var means := PackedFloat32Array()
 	for img in albs:
-		var last := img.get_mipmap_count()
-		var tiny := Image.create_from_data(1, 1, false, Image.FORMAT_RGBA8, img.get_data().slice(img.get_mipmap_offset(last), img.get_mipmap_offset(last) + 4))
+		var plain := img
+		if img.is_compressed():
+			plain = img.duplicate()
+			plain.decompress()
+			plain.convert(Image.FORMAT_RGBA8)
+		var last := plain.get_mipmap_count()
+		var tiny := Image.create_from_data(1, 1, false, Image.FORMAT_RGBA8, plain.get_data().slice(plain.get_mipmap_offset(last), plain.get_mipmap_offset(last) + 4))
 		means.append(tiny.get_pixel(0, 0).a)
 	if compress:
-		for img in albs:
-			img.compress(Image.COMPRESS_S3TC, Image.COMPRESS_SOURCE_GENERIC)
-		for img in nrms:
-			img.compress(Image.COMPRESS_S3TC, Image.COMPRESS_SOURCE_GENERIC)
-		# if compression is not available everything stays uncompressed; formats must match
-		var f0 := albs[0].get_format()
-		for img in albs + nrms:
-			if img.get_format() != f0:
-				for im2 in albs + nrms:
-					if im2.is_compressed():
-						im2.decompress()
-						im2.generate_mipmaps()
-				break
+		_one_format(albs, Image.USED_CHANNELS_RGBA)
+		_one_format(nrms, Image.USED_CHANNELS_RG)
 	return [albs, nrms, means]
+
+
+# A bundled picture as it was imported, when that is what an array wants: compressed for
+# the graphics card, with its smaller copies, at this size (the bundled ground pictures
+# are imported so). Nothing is worked out then. Otherwise as _image_from gives it.
+static func _as_imported(tex: Texture2D, size: int, compressed_ok: bool) -> Image:
+	if tex == null:
+		return null
+	if compressed_ok:
+		var img := tex.get_image()
+		if img != null and img.is_compressed() and img.has_mipmaps() and img.get_width() == size and img.get_height() == size:
+			return img
+	return _image_from(tex, size, false)
+
+
+# The layers of one array must all be of one format. The bundled pictures come compressed
+# from their import; a picture of your own is compressed here to match (colour and
+# height: four channels; a normal map: two), which only the editor's build of the engine
+# can do. In an exported game, or if the formats still differ, every layer of the array
+# is left uncompressed instead.
+# (Until version 0 the colours and the normal maps were compressed here at every load
+# and then compared with each other. They never matched, one having a fourth channel and
+# the other not, so both arrays were always unpacked again and held uncompressed.)
+static func _one_format(imgs: Array[Image], channels: int) -> void:
+	var given := -1
+	for img in imgs:
+		if img.is_compressed():
+			given = img.get_format()
+			break
+	# (a bundled picture's colours come as BC7, which is slow to make: a picture of your
+	# own beside them is not compressed to match, and the array stays uncompressed)
+	if not OS.has_feature("template") and given in [-1, Image.FORMAT_DXT1, Image.FORMAT_DXT5, Image.FORMAT_RGTC_RG]:
+		for img in imgs:
+			if not img.is_compressed():
+				img.compress_from_channels(Image.COMPRESS_S3TC, channels)
+	var f0 := imgs[0].get_format()
+	var same := imgs[0].is_compressed()
+	for img in imgs:
+		same = same and img.get_format() == f0
+	if same:
+		return
+	for img in imgs:
+		if img.is_compressed():
+			img.decompress()
+		if img.get_format() != Image.FORMAT_RGBA8:
+			img.convert(Image.FORMAT_RGBA8)
+		img.generate_mipmaps()
 
 
 static func noise() -> Texture2D:
