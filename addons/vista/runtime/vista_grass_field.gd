@@ -61,7 +61,7 @@ func _init() -> void:
 
 ## How many patches are still being worked out.
 func pending() -> int:
-	return _queue.size() + _running
+	return _queue.size() + _running + (_ahead.size() / 3 - _ahead_i)
 
 
 ## Starts again with these layers and source (everything is worked out again).
@@ -102,6 +102,8 @@ func _restale(c: Dictionary) -> void:
 
 func clear() -> void:
 	core_left = 0
+	_ahead = PackedInt32Array()
+	_ahead_i = 0
 	_tracker_fresh = true
 	_apply_keys = []
 	_apply_set = {}
@@ -450,7 +452,11 @@ func _dist(ch: Dictionary) -> float:
 # ---------------------------------------------------------------------------- working out
 ## Hands the nearest queued patches to worker threads, several to a task.
 func _dispatch() -> void:
-	while _tasks.size() < _max_running and not _queue.is_empty():
+	while _tasks.size() < _max_running:
+		if _queue.size() < 600 and _ahead_i * 3 < _ahead.size():
+			_list_ahead(600)
+		if _queue.is_empty():
+			break
 		var jobs := []
 		# (up front, the map's own patches take microseconds each in C++: hundreds go to the
 		# thread at a time, or the wait for the next frame would be most of the load)
@@ -502,6 +508,49 @@ func _work(jobs: Array) -> void:
 		i += 1
 
 
+# The patches of the whole map still to be listed (see prebuild): layer, x, z for each,
+# the map's own first (the first _ahead_core of them). A patch gets its record here, a
+# few hundred at a time as the worker threads take them, where all of them used to be
+# listed in one go (64,000 records on a 512 m map: a fifth of a second in which the
+# loading screen stood still).
+var _ahead := PackedInt32Array()
+var _ahead_i := 0
+var _ahead_core := 0
+
+
+func _list_ahead(count: int) -> void:
+	var total := _ahead.size() / 3
+	var stop := mini(_ahead_i + count, total)
+	for q in range(_ahead_i, stop):
+		var li := _ahead[q * 3]
+		var cx := _ahead[q * 3 + 1]
+		var cz := _ahead[q * 3 + 2]
+		var core := q < _ahead_core
+		var key := "%d|%d|%d" % [li, cx, cz]
+		var have: Dictionary = _chunks.get(key, {})
+		if not have.is_empty():
+			# (made meanwhile because the camera wanted it: it counts as one of the map's
+			# own all the same)
+			if core:
+				if have.ready:
+					core_left = maxi(core_left - 1, 0)
+				else:
+					have["core"] = true
+			continue
+		var L: Dictionary = layers[li]
+		_token += 1
+		_chunks[key] = {"key": key, "layer": li, "x": cx, "z": cz, "size": float(L.size), "shadowy": _ahead_shadowy[li], "token": _token,
+			"queued": true, "buf": PackedFloat32Array(), "ready": false, "ylo": 0.0, "yhi": 0.0, "parts": {}, "want": [], "core": core}
+		_queue.append(key)
+	_ahead_i = stop
+	if _ahead_i >= total:
+		_ahead = PackedInt32Array()
+		_ahead_i = 0
+
+
+var _ahead_shadowy: Array = []
+
+
 ## Works out every patch of the whole map now, on `threads` worker threads (one by
 ## default: the rest of the machine is left to the game that is loading), and keeps them.
 ## Returns how many patches that is; `pending()` counts down as they are made, and
@@ -525,6 +574,30 @@ func prebuild(threads := 1, budget_mb := 600.0) -> int:
 	var later: Array = []
 	var mhf: float = float(src.size) * 0.5
 	var all_native := src.has("edge_data") and VistaFast.native() != null
+	var tr: Object = _tracker_get() if VistaFast.native8() != null else null
+	if tr != null and tr.has_method("list_all"):
+		# (the list is made in C++, and a patch gets its record when its turn comes: see
+		# _list_ahead)
+		var spec := PackedFloat64Array()
+		_ahead_shadowy = []
+		for L in layers:
+			var far_l := 0.0
+			var shadowy_l := false
+			for P in L.parts:
+				far_l = maxf(far_l, float((P.band as Vector2).y))
+				shadowy_l = shadowy_l or float(P.get("shadow_within", 0.0)) > 0.0
+			spec.append(float(L.size))
+			spec.append(float(L.step))
+			spec.append(far_l)
+			_ahead_shadowy.append(shadowy_l)
+		var lists: Array = tr.call("list_all", spec, hf, mhf, MARGIN, all_native)
+		if lists.size() == 2:
+			var own: PackedInt32Array = lists[0]
+			_ahead = own + (lists[1] as PackedInt32Array)
+			_ahead_i = 0
+			_ahead_core = own.size() / 3
+			core_left = _ahead_core
+			return _ahead_core
 	for li in layers.size():
 		var L: Dictionary = layers[li]
 		var cs: float = L.size
@@ -577,6 +650,8 @@ func stop() -> void:
 		VistaJobs.finish(t)
 	_tasks.clear()
 	_queue.clear()
+	_ahead = PackedInt32Array()
+	_ahead_i = 0
 
 
 func _collect(all: bool) -> void:

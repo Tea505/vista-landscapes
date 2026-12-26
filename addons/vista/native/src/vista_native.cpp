@@ -10,6 +10,7 @@
 
 #include <godot_cpp/classes/fast_noise_lite.hpp>
 #include <godot_cpp/classes/random_number_generator.hpp>
+#include <godot_cpp/classes/physics_server3d.hpp>
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/core/math.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
@@ -27,6 +28,7 @@
 #include <godot_cpp/godot.hpp>
 
 #include <cmath>
+#include <limits>
 #include <cstdint>
 #include <vector>
 #include <unordered_map>
@@ -67,6 +69,9 @@ void VistaNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("overview", "mk", "colors", "size", "wl", "res", "river_half", "road_half"), &VistaNative::overview);
 	ClassDB::bind_method(D_METHOD("thin_cards", "v", "ix", "uvs", "keep"), &VistaNative::thin_cards);
 	ClassDB::bind_method(D_METHOD("divided", "a", "by"), &VistaNative::divided);
+	ClassDB::bind_method(D_METHOD("crown_data", "verts", "normals", "idx"), &VistaNative::crown_data);
+	ClassDB::bind_method(D_METHOD("collision_trunks", "body", "arr", "shapes", "other"), &VistaNative::collision_trunks);
+	ClassDB::bind_method(D_METHOD("collision_fixed", "body", "arr", "kind", "stone", "stone_radius", "post"), &VistaNative::collision_fixed);
 	ClassDB::bind_method(D_METHOD("version"), &VistaNative::version);
 }
 
@@ -3798,4 +3803,159 @@ PackedFloat32Array VistaNative::divided(const PackedFloat32Array &p_a, double p_
 		o[k] = float(double(a[k]) / p_by);
 	}
 	return out;
+}
+
+
+// ------------------------------------------------------------------ a tree's crown
+Array VistaNative::crown_data(const PackedVector3Array &p_verts, const PackedVector3Array &p_normals, const PackedInt32Array &p_idx) const {
+	Array out;
+	const int64_t n = p_verts.size();
+	if (n == 0 || p_normals.size() != n) {
+		return out;
+	}
+	const Vector3 *verts = p_verts.ptr();
+	const Vector3 *normals = p_normals.ptr();
+	double lo = std::numeric_limits<double>::infinity();
+	double hi = -std::numeric_limits<double>::infinity();
+	Vector3 mid;
+	for (int64_t i = 0; i < n; i++) {
+		lo = g_minf(lo, double(verts[i].y));
+		hi = g_maxf(hi, double(verts[i].y));
+		mid += verts[i];
+	}
+	mid /= real_t(n);
+	const int bands = 10;
+	const double span = g_maxf(hi - lo, 0.01);
+	float widest[10];
+	float soft[10];
+	for (int b = 0; b < bands; b++) {
+		widest[b] = 0.0f;
+	}
+	for (int64_t i = 0; i < n; i++) {
+		const Vector3 &v = verts[i];
+		const int b = g_clampi(int((double(v.y) - lo) / span * double(bands)), 0, bands - 1);
+		widest[b] = float(g_maxf(double(widest[b]), double(Vector2(v.x - mid.x, v.z - mid.z).length())));
+	}
+	for (int b = 0; b < bands; b++) {
+		const int b0 = b - 1 > 0 ? b - 1 : 0;
+		const int b1 = b + 1 < bands - 1 ? b + 1 : bands - 1;
+		soft[b] = float(g_maxf(double(widest[b]), g_maxf(double(widest[b0]), double(widest[b1])) * 0.8));
+	}
+	PackedColorArray colors;
+	colors.resize(n);
+	Color *col = colors.ptrw();
+	for (int64_t i = 0; i < n; i++) {
+		const Vector3 &v = verts[i];
+		const double hn = (double(v.y) - lo) / span;
+		const double f = g_clampf(hn * double(bands) - 0.5, 0.0, double(bands) - 1.0);
+		const int b0 = int(f);
+		const int b1 = b0 + 1 < bands - 1 ? b0 + 1 : bands - 1;
+		const double w = g_lerp(double(soft[b0]), double(soft[b1]), f - double(b0));
+		const double d = g_clampf(double(Vector2(v.x - mid.x, v.z - mid.z).length()) / g_maxf(w, 0.05), 0.0, 1.0);
+		col[i] = Color(float(g_maxf(d, g_smoothstep(0.72, 1.0, hn))), 0.0f, 0.0f, 1.0f);
+	}
+	PackedVector2Array faces;
+	faces.resize(n);
+	Vector2 *fc = faces.ptrw();
+	for (int64_t i = 0; i < n; i++) {
+		fc[i] = Vector2();
+	}
+	const int64_t ni = p_idx.size();
+	const int32_t *idx = p_idx.ptr();
+	for (int64_t t = 0; t + 2 < ni; t += 3) {
+		const int32_t a = idx[t];
+		const int32_t b = idx[t + 1];
+		const int32_t c = idx[t + 2];
+		if (a < 0 || b < 0 || c < 0 || a >= n || b >= n || c >= n) {
+			return Array();
+		}
+		Vector3 fn = (verts[b] - verts[a]).cross(verts[c] - verts[a]);
+		if (double(fn.length_squared()) < 1e-12) {
+			continue;
+		}
+		fn = fn.normalized();
+		if (double(fn.dot(normals[a] + normals[b] + normals[c])) < 0.0) {
+			fn = -fn;
+		}
+		// octahedral packing
+		fn /= real_t(std::abs(double(fn.x)) + std::abs(double(fn.y)) + std::abs(double(fn.z)));
+		Vector2 e(fn.x, fn.z);
+		if (double(fn.y) < 0.0) {
+			e = Vector2(real_t((1.0 - std::abs(double(fn.z))) * (double(fn.x) >= 0.0 ? 1.0 : -1.0)),
+					real_t((1.0 - std::abs(double(fn.x))) * (double(fn.z) >= 0.0 ? 1.0 : -1.0)));
+		}
+		e = (e * real_t(0.5) + Vector2(0.5, 0.5)).clamp(Vector2(real_t(0.004), real_t(0.004)), Vector2(1, 1));
+		fc[a] = e;
+		fc[b] = e;
+		fc[c] = e;
+	}
+	out.push_back(colors);
+	out.push_back(faces);
+	return out;
+}
+
+// ------------------------------------------------------------------ collision shapes
+int VistaNative::collision_trunks(const RID &p_body, const PackedFloat32Array &p_arr, const TypedArray<RID> &p_shapes, const RID &p_other) const {
+	PhysicsServer3D *ps = PhysicsServer3D::get_singleton();
+	if (ps == nullptr || !p_body.is_valid()) {
+		return 0;
+	}
+	const float *arr = p_arr.ptr();
+	const int64_t count = p_arr.size() / 16;
+	const int known = int(p_shapes.size());
+	std::vector<RID> shapes(known);
+	for (int k = 0; k < known; k++) {
+		shapes[k] = p_shapes[k];
+	}
+	int added = 0;
+	for (int64_t q = 0; q < count; q++) {
+		const float *a = arr + q * 16;
+		const double sc = a[15];
+		const int vi = int(double(a[14]) + 0.5);
+		RID shape = (vi >= 0 && vi < known && shapes[vi].is_valid()) ? shapes[vi] : p_other;
+		if (!shape.is_valid()) {
+			continue;
+		}
+		const double s = g_clampf(sc, 0.5, 3.0);
+		Transform3D xf;
+		xf.basis = Basis().scaled(Vector3(real_t(s), 1.0f, real_t(s)));
+		xf.origin = Vector3(a[3], real_t(double(a[7]) + 3.0 * s), a[11]);
+		ps->body_add_shape(p_body, shape, xf);
+		added++;
+	}
+	return added;
+}
+
+int VistaNative::collision_fixed(const RID &p_body, const PackedFloat32Array &p_arr, int p_kind, const RID &p_stone, double p_stone_radius, const RID &p_post) const {
+	PhysicsServer3D *ps = PhysicsServer3D::get_singleton();
+	if (ps == nullptr || !p_body.is_valid()) {
+		return 0;
+	}
+	const float *arr = p_arr.ptr();
+	const int64_t count = p_arr.size() / 16;
+	int added = 0;
+	for (int64_t q = 0; q < count; q++) {
+		const float *a = arr + q * 16;
+		const double sc = a[15];
+		const Vector3 at(a[3], a[7], a[11]);
+		Transform3D xf;
+		if (p_kind == 0) {
+			if (sc < 0.6) {
+				continue;
+			}
+			const double f = sc / 0.75 * 0.82;
+			xf.basis = Basis().scaled(Vector3(real_t(f), real_t(f), real_t(f)));
+			xf.origin = at + Vector3(0, real_t(sc * 0.3 - 0.2 * f * p_stone_radius), 0);
+			ps->body_add_shape(p_body, p_stone, xf);
+		} else {
+			const bool snag = p_kind == 2;
+			const double tall = snag ? 5.0 : 0.8;
+			const double wide = sc * (snag ? 0.9 : 1.3);
+			xf.basis = Basis().scaled(Vector3(real_t(wide), real_t(tall * sc), real_t(wide)));
+			xf.origin = at + Vector3(0, real_t(tall * 0.5 * sc), 0);
+			ps->body_add_shape(p_body, p_post, xf);
+		}
+		added++;
+	}
+	return added;
 }

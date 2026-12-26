@@ -86,3 +86,17 @@ quoted in the guide or in the code; where an entry below names one, it is such a
   been tried before; the file kept here was built on another machine from the same
   source and is not the very file that ran. The macOS library can be taken from a run's
   downloads (see `native/README.md`).
+- **2026-12-26** MIT licence (`LICENSE`). The guide and the comments in the code no longer
+  quote the numbers of builds from before version 0.
+- **2026-12-26** Version 8 of the native library.
+  - The list of every patch of a map, made up front, comes from C++ as numbers, and a
+    patch gets its record when a worker thread takes it. All 64,000 records of a 512 m
+    map used to be made in one go: with this the longest stall of a loading screen on
+    two slow cores is 0.3 to 0.4 s where it was 0.45 to 0.6 s. The same patches with the
+    same clumps as before (72,720 patches, 2,273,310 clumps on the demo map).
+  - The collision shapes of trunks, boulders, stumps and snags are added straight to a
+    body of the physics server. They were a node each (about 5,000 on a wooded 512 m
+    map); a ray hits them in the same places to the last digit (1,121 rays). Building
+    the collision takes 80 ms where it took 113. A baked scene keeps its nodes.
+  - A tree crown's data (about 15 times quicker). The rest of the tree builder stays in
+    GDScript: it runs once for each kind of tree and is read from a cache after that.

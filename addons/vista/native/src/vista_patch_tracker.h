@@ -44,6 +44,14 @@ public:
 	// own search finds them; "left": [layer, x, z] for each that was in reach and is not;
 	// "count": how many are in reach}.
 	Dictionary step(const PackedFloat64Array &p_parts, const Vector2 &p_center, double p_reach, double p_margin);
+	// Every patch of a whole map, for making them all up front (VistaGrassField.prebuild).
+	// layers: three numbers for each layer: its patch size, its lattice step and how far
+	// from the camera its outermost band ends. reach: half the map plus its cover beyond;
+	// half: half the map; all_core: every patch counts as the map's own (the library
+	// works out the ones past the edge too).
+	// Returns [the map's own patches, the ones that reach past its edge], each as
+	// layer, x, z for every patch, layer by layer, row by row.
+	Array list_all(const PackedFloat64Array &p_layers, double p_reach, double p_half, double p_margin, bool p_all_core) const;
 };
 
 } // namespace godot

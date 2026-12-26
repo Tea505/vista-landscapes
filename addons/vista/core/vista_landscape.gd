@@ -4335,9 +4335,45 @@ func build_collision(everywhere: bool = false) -> Node3D:
 	var stone := SphereShape3D.new()
 	stone.radius = 0.75
 	var trunks := {}
+	# Where every trunk gets a shape (not only those near the player) and the scene is
+	# not being baked, the shapes of trunks, boulders and deadwood go straight into the
+	# physics server: thousands of them, each of which used to be a node of its own.
+	var server_side := not everywhere and near_only <= 0.0
+	var nat8 := VistaFast.native8()
+	var trunk_body: StaticBody3D = null
+	var kept_shapes := []
 	for kind in ["conifer", "broadleaf", "rock"]:
 		var builtin_trees: bool = kind != "rock" and _kind_setup(kind).builtin
 		var per: Dictionary = scatter.get(kind, {})
+		if server_side and kind != "rock":
+			if per.is_empty():
+				continue
+			if trunk_body == null:
+				trunk_body = StaticBody3D.new()
+				trunk_body.name = "Trunks"
+			# the shape of every variant of this kind of tree
+			var by_variant: Array[RID] = []
+			if builtin_trees:
+				for vi in VistaTrees.SHAPE_STEP * VistaTrees.SHAPES:
+					var rad := VistaTrees.trunk_radius(kind, vi)
+					if not trunks.has(rad):
+						var cyl := CylinderShape3D.new()
+						cyl.radius = rad
+						cyl.height = 6.0
+						trunks[rad] = cyl
+					by_variant.append((trunks[rad] as Shape3D).get_rid())
+			for key in per:
+				var arr: PackedFloat32Array = per[key]
+				if nat8 != null:
+					nat8.call("collision_trunks", trunk_body.get_rid(), arr, by_variant, trunk.get_rid())
+					continue
+				for i in range(0, arr.size(), 16):
+					var vi := int(arr[i + 14] + 0.5)
+					var shape_rid: RID = by_variant[vi] if vi >= 0 and vi < by_variant.size() else trunk.get_rid()
+					var s := clampf(arr[i + 15], 0.5, 3.0)
+					PhysicsServer3D.body_add_shape(trunk_body.get_rid(), shape_rid,
+						Transform3D(Basis().scaled(Vector3(s, 1.0, s)), Vector3(arr[i + 3], arr[i + 7] + 3.0 * s, arr[i + 11])))
+			continue
 		for key in per:
 			var arr: PackedFloat32Array = per[key]
 			for i in range(0, arr.size(), 16):
@@ -4376,6 +4412,12 @@ func build_collision(everywhere: bool = false) -> Node3D:
 					c.set_meta("origin", origin)
 				obstacles.add_child(c)
 	root.add_child(obstacles)
+	if trunk_body != null:
+		# (the shapes belong to the server's body, not to nodes: they are kept alive here)
+		kept_shapes.append(trunk)
+		kept_shapes.append_array(trunks.values())
+		trunk_body.set_meta("shapes", kept_shapes)
+		root.add_child(trunk_body)
 	# things that stand in the way but are not there to be gathered
 	var fixed: StaticBody3D = VistaNearCollision.new() if near_only > 0.0 else StaticBody3D.new()
 	if fixed is VistaNearCollision:
@@ -4389,6 +4431,25 @@ func build_collision(everywhere: bool = false) -> Node3D:
 		var per2: Dictionary = scatter.get(kind, {})
 		for key in per2:
 			var arr2: PackedFloat32Array = per2[key]
+			if server_side:
+				if nat8 != null:
+					nat8.call("collision_fixed", fixed.get_rid(), arr2, ["boulder", "stump", "snag"].find(kind), stone.get_rid(), stone.radius, post.get_rid())
+					continue
+				for i in range(0, arr2.size(), 16):
+					var sc3: float = arr2[i + 15]
+					if kind == "boulder" and sc3 < 0.6:
+						continue
+					var at3 := Vector3(arr2[i + 3], arr2[i + 7], arr2[i + 11])
+					if kind == "boulder":
+						var f3 := sc3 / 0.75 * 0.82
+						PhysicsServer3D.body_add_shape(fixed.get_rid(), stone.get_rid(),
+							Transform3D(Basis().scaled(Vector3(f3, f3, f3)), at3 + Vector3(0, sc3 * 0.3 - 0.2 * f3 * stone.radius, 0)))
+					else:
+						var tall3 := 5.0 if kind == "snag" else 0.8
+						var wide3 := sc3 * (0.9 if kind == "snag" else 1.3)
+						PhysicsServer3D.body_add_shape(fixed.get_rid(), post.get_rid(),
+							Transform3D(Basis().scaled(Vector3(wide3, tall3 * sc3, wide3)), at3 + Vector3(0, tall3 * 0.5 * sc3, 0)))
+				continue
 			for i in range(0, arr2.size(), 16):
 				var sc2: float = arr2[i + 15]
 				if kind == "boulder" and sc2 < 0.6:
@@ -4412,6 +4473,8 @@ func build_collision(everywhere: bool = false) -> Node3D:
 					c2.free()
 				else:
 					fixed.add_child(c2)
+	if server_side:
+		fixed.set_meta("shapes", [stone, post])
 	root.add_child(fixed)
 	# rock formations: few and large, each with the shape of its own mesh (an arch is
 	# walked under, a slab sheltered beneath)

@@ -56,6 +56,13 @@ static func native7() -> Object:
 	return nat if nat != null and version >= 7 else null
 
 
+## The library, when it is version 8 or later: a tree crown's data, and the collision
+## shapes of trunks, boulders and deadwood put straight into the physics server.
+static func native8() -> Object:
+	var nat := native()
+	return nat if nat != null and version >= 8 else null
+
+
 ## A VistaPatchTracker of the library (version 6 or later), which keeps track of the
 ## patches of grass and plants in reach of a camera, or null (VistaGrassField then
 ## searches for them itself).
@@ -95,10 +102,11 @@ static func native() -> Object:
 	# without the land past the map's edge, version 3 is version 4 without the batches, the
 	# many points at once and the ray, version 4 is version 5 without what stands on the
 	# land, version 5 is version 6 without the tracker of patches in reach, and version 6
-	# is version 7 without the brushes, the overview map and the thinned leaves: GDScript
-	# does what the loaded version lacks.)
+	# is version 7 without the brushes, the overview map and the thinned leaves, and
+	# version 7 is version 8 without the crown data, the collision shapes and the list of
+	# a whole map's patches: GDScript does what the loaded version lacks.)
 	var v := int(o.call("version")) if o != null and o.has_method("version") else 0
-	if v < 2 or v > 7:
+	if v < 2 or v > 8:
 		status = "the library is another version"
 		return null
 	version = v

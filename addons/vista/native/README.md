@@ -22,6 +22,9 @@ A GDExtension with C++ copies of Vista's heaviest grid maths:
 | `VistaMasks.overview` | `overview` | the dock's small map: about 25x |
 | `VistaTrees.thin_cards` | `thin_cards` | a tree's leaves thinned for the middle distance: about 20x |
 | the heights of `VistaLandscape.build_collision` | `divided` | the height grid in the collision shape's units |
+| `VistaTreeBuilder._crown_data` | `crown_data` | how far out in its crown each leaf vertex is, and its face's direction: about 15x. The rest of the tree builder (the growing of trunks, branches and leaves) stays in GDScript: it runs once per kind of tree and is read from a cache after that |
+| the trunks, boulders, stumps and snags of `VistaLandscape.build_collision` | `collision_trunks`, `collision_fixed` | their shapes are added straight to a body of the physics server, with no node for each (5,000 fewer nodes on a wooded 512 m map). Not when a scene is baked, which needs the nodes, nor when only the shapes near the player are kept |
+| the list of `VistaGrassField.prebuild` | `VistaPatchTracker.list_all` | every patch of a whole map as numbers. A patch gets its record when a worker takes it, not all 64,000 at once |
 | `VistaEdge.outskirts` | `outskirts` | what stands past the map's edge, with the far country's woods and the thicket behind the edge walls: about 25x |
 
 Each gives the same numbers as the GDScript to the last bit (values are read as 32-bit
@@ -29,9 +32,9 @@ floats and worked in 64-bit doubles in the same order; built without fused multi
 the engine's own random numbers, sin and cos), so a map is the same with or without it.
 `VistaFast.native()` hands it out where it loaded; elsewhere the GDScript runs.
 `tests/edge.gd` in the demo project compares the two on the patches past the edge.
-`tests/native.gd` compares what versions 4 to 7 added.
-The library says which version of the kernels it holds (`version()`, 7 now); the scripts
-also accept a version 2 to 6 library, and then do in GDScript what that version lacks.
+The library says which version of the kernels it holds (`version()`, 8 now); the scripts
+also accept a version 2 to 7 library, and then do in GDScript what that version lacks.
+`tests/native.gd` in the demo project compares what versions 4 to 8 added.
 
 `check.gd` in this folder checks a library where it was built, with nothing but the
 addon: that it loads in that Godot, and that erosion, distance fields, blurs, rays and

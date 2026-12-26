@@ -7,6 +7,8 @@
 // the GDScript versions run instead.
 #pragma once
 
+#include <godot_cpp/variant/rid.hpp>
+#include <godot_cpp/variant/typed_array.hpp>
 #include <godot_cpp/variant/packed_color_array.hpp>
 #include <godot_cpp/variant/packed_vector3_array.hpp>
 #include <godot_cpp/variant/packed_vector2_array.hpp>
@@ -101,8 +103,22 @@ public:
 	// of the collision shape.
 	PackedFloat32Array divided(const PackedFloat32Array &p_a, double p_by) const;
 
+	// VistaTreeBuilder._crown_data (version 8): for a leaf mesh, how far out in its crown
+	// each vertex is (the colour's red) and its face's direction packed into two numbers.
+	// Returns [colours, faces].
+	Array crown_data(const PackedVector3Array &p_verts, const PackedVector3Array &p_normals, const PackedInt32Array &p_idx) const;
+	// The trunks of VistaLandscape.build_collision (version 8): a shape for every tree of
+	// `arr` (sixteen numbers a tree, as VistaScatter gives them) added to a body of the
+	// physics server, with no node made for it. shapes: the shape for each variant of
+	// tree; other: the shape for a variant not listed. Returns how many were added.
+	int collision_trunks(const RID &p_body, const PackedFloat32Array &p_arr, const TypedArray<RID> &p_shapes, const RID &p_other) const;
+	// The boulders (kind 0), stumps (1) and snags (2) of build_collision (version 8),
+	// likewise. stone: the ball for boulders with its radius; post: the cylinder for the
+	// others. Returns how many were added.
+	int collision_fixed(const RID &p_body, const PackedFloat32Array &p_arr, int p_kind, const RID &p_stone, double p_stone_radius, const RID &p_post) const;
+
 	// Which version of these kernels this is (the GDScript side checks it).
-	int version() const { return 7; }
+	int version() const { return 8; }
 };
 
 } // namespace godot

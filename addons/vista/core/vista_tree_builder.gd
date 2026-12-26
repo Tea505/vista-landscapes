@@ -260,6 +260,13 @@ static func _crown_data(arrays: Array) -> void:
 	var n := verts.size()
 	if n == 0:
 		return
+	var nat := VistaFast.native8()
+	if nat != null and idx != null:
+		var got: Array = nat.call("crown_data", verts, normals, idx)
+		if got.size() == 2:
+			arrays[Mesh.ARRAY_COLOR] = got[0]
+			arrays[Mesh.ARRAY_TEX_UV2] = got[1]
+			return
 	var lo := INF
 	var hi := -INF
 	var mid := Vector3.ZERO

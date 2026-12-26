@@ -1,4 +1,5 @@
 // See vista_patch_tracker.h. The search is VistaGrassField._want_gather, line for line.
+#include <cstring>
 #include "vista_patch_tracker.h"
 
 #include <godot_cpp/core/class_db.hpp>
@@ -24,6 +25,7 @@ inline double maxd(double a, double b) { return a > b ? a : b; }
 
 void VistaPatchTracker::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("reset"), &VistaPatchTracker::reset);
+	ClassDB::bind_method(D_METHOD("list_all", "layers", "reach", "half", "margin", "all_core"), &VistaPatchTracker::list_all);
 	ClassDB::bind_method(D_METHOD("step", "parts", "center", "reach", "margin"), &VistaPatchTracker::step);
 }
 
@@ -109,4 +111,49 @@ Dictionary VistaPatchTracker::step(const PackedFloat64Array &p_parts, const Vect
 	res["left"] = left;
 	res["count"] = int64_t(last_order.size());
 	return res;
+}
+
+Array VistaPatchTracker::list_all(const PackedFloat64Array &p_layers, double p_reach, double p_half, double p_margin, bool p_all_core) const {
+	std::vector<int32_t> core;
+	std::vector<int32_t> later;
+	const double *L = p_layers.ptr();
+	const int layers = int(p_layers.size() / 3);
+	const double hf = p_reach;
+	const double mhf = p_half;
+	for (int li = 0; li < layers; li++) {
+		const double cs = L[li * 3];
+		const double sp = L[li * 3 + 1];
+		const double far = L[li * 3 + 2];
+		if (!(cs > 0.0)) {
+			continue;
+		}
+		const double a = mhf + far + p_margin + sp + cs;
+		const double lhf = hf < a ? hf : a;
+		const int lo = int(std::floor(-lhf / cs));
+		const int hi = int(std::floor(lhf / cs));
+		for (int cz = lo; cz <= hi; cz++) {
+			for (int cx = lo; cx <= hi; cx++) {
+				const bool is_core = p_all_core || (double(cx) * cs - sp >= -mhf && double(cz) * cs - sp >= -mhf &&
+						double(cx) * cs + cs + sp * 2.0 <= mhf && double(cz) * cs + cs + sp * 2.0 <= mhf);
+				std::vector<int32_t> &to = is_core ? core : later;
+				to.push_back(li);
+				to.push_back(cx);
+				to.push_back(cz);
+			}
+		}
+	}
+	PackedInt32Array o_core;
+	PackedInt32Array o_later;
+	o_core.resize(int64_t(core.size()));
+	o_later.resize(int64_t(later.size()));
+	if (!core.empty()) {
+		std::memcpy(o_core.ptrw(), core.data(), sizeof(int32_t) * core.size());
+	}
+	if (!later.empty()) {
+		std::memcpy(o_later.ptrw(), later.data(), sizeof(int32_t) * later.size());
+	}
+	Array out;
+	out.push_back(o_core);
+	out.push_back(o_later);
+	return out;
 }
