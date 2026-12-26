@@ -1286,11 +1286,10 @@ func _alternatives() -> Array:
 	var bits := true if ultra else bool(ProjectSettings.get_setting("rendering/lights_and_shadows/directional_shadow/16_bits", true))
 	if atlas >= 4096 and not lighter:
 		A.append(["Sun shadow map %d instead of %d" % [atlas / 2, atlas], _alt_atlas.bind(atlas, bits), 20])
-	# (Ultra's soft shadows read the shadow map 12 times to find how soft and 12 more to
-	# shade, for every lit pixel; with 8 and 8 they looked the same in pictures side by
-	# side. What that saves on this card:)
+	# (Ultra's soft shadows read the shadow map 8 times to find how soft and 8 more to
+	# shade, for every lit pixel. What 12 and 12, as it was, would cost on this card:)
 	if ultra:
-		A.append(["Soft shadows from 8 samples instead of 12", _alt_soft, 10])
+		A.append(["Soft shadows from 12 samples instead of 8", _alt_soft, 10])
 	if vp.screen_space_aa != Viewport.SCREEN_SPACE_AA_DISABLED:
 		A.append(["No smoothing of edges (SMAA or FXAA off)", _alt_no_aa, 10])
 	# the close-up trees and the ground, the next costliest: what a nearer hand-over to
@@ -1326,6 +1325,8 @@ func _alternatives() -> Array:
 		A.append(["Sun shadows reach %d m instead of %d" % [roundi(reach * 0.7), roundi(reach)], _set_all.bind([sl], "directional_shadow_max_distance", reach * 0.7), 20])
 		if sl.directional_shadow_blend_splits:
 			A.append(["Sun shadows not blended between their splits", _set_all.bind([sl], "directional_shadow_blend_splits", false), 20])
+		else:
+			A.append(["Sun shadows blended between their splits", _set_all.bind([sl], "directional_shadow_blend_splits", true), 20])
 		if sl.directional_shadow_mode == DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS:
 			A.append(["Sun shadows in 2 splits instead of 4", _set_all.bind([sl], "directional_shadow_mode", DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS), 20])
 		if sl.light_angular_distance > 0.0:
@@ -1358,9 +1359,9 @@ func _alt_shader(mats_list: Array, param: String, value: Variant) -> Callable:
 
 
 func _alt_soft() -> Callable:
-	RenderingServer.directional_soft_shadow_filter_set_quality(RenderingServer.SHADOW_QUALITY_SOFT_LOW)
+	RenderingServer.directional_soft_shadow_filter_set_quality(RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM)
 	return func() -> void:
-		RenderingServer.directional_soft_shadow_filter_set_quality(RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM)
+		RenderingServer.directional_soft_shadow_filter_set_quality(RenderingServer.SHADOW_QUALITY_SOFT_LOW)
 
 
 func _alt_scale(scale: float, mode: int) -> Callable:

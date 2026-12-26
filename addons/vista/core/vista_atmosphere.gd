@@ -216,10 +216,11 @@ func _set_ultra(on: bool) -> void:
 		return ProjectSettings.get_setting(path, fallback)
 	var rs := RenderingServer
 	if on:
-		# (Soft Medium: the sun's size already softens Ultra's shadows, and with it the
-		# looks of Medium and High could not be told apart in side-by-side pictures, while
-		# every lit pixel on screen takes fewer samples of the shadow map)
-		rs.directional_soft_shadow_filter_set_quality(RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM)
+		# (Soft Low, 8 samples where Medium takes 12 and High 16: the sun's size already
+		# softens Ultra's shadows, and with it their looks could not be told apart in
+		# side-by-side pictures, while every lit pixel on screen takes fewer samples of
+		# the shadow map. Medium cost 0.4 ms more on an RTX 3080 Ti at 1440p.)
+		rs.directional_soft_shadow_filter_set_quality(RenderingServer.SHADOW_QUALITY_SOFT_LOW)
 		# (the bounced light worked out at half the screen's size and brought up with care
 		# for edges: it is soft light, and could not be told apart either)
 		rs.gi_set_use_half_resolution(true)
@@ -638,6 +639,11 @@ func _refresh() -> void:
 	sun.directional_shadow_split_1 = 0.18 if fast else 0.1
 	# the sun is a disc, not a point: on Ultra shadows soften with distance from what casts them
 	sun.light_angular_distance = 0.5 if ultra or quality == 2 else 0.0
+	# Where one split of the shadow map hands over to the next, both are read and mixed,
+	# which costs every lit pixel in that band twice. With the soft edges above the
+	# hand-over does not show, so those qualities go without (0.6 ms on an RTX 3080 Ti at
+	# 1440p on Ultra).
+	sun.directional_shadow_blend_splits = sun.light_angular_distance <= 0.0
 	# (the debug overlay can hold them off, to measure what they cost)
 	sun.shadow_enabled = (not night or quality >= 2) and not sun.has_meta("vista_shadows_held_off")
 	rain.amount = [2500, 5000, 8000, 12000][clampi(quality, 0, 3)]

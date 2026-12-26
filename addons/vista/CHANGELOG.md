@@ -125,6 +125,14 @@ quoted in the guide or in the code; where an entry below names one, it is such a
   very files a run on GitHub built and then checked on a machine of each system, with
   the quick check and the full comparison. `release.yml` makes a release from such a run:
   the addon as a zip with the three systems' libraries.
+- **2026-12-26** Ultra's sun shadows made lighter, measured on an RTX 3080 Ti at
+  2560x1440 and the full render scale: the lap went from 120.8 to 133.6 fps on average
+  (the middle frame from 8.22 to 7.45 ms, the slowest 1% from 86.8 to 96.1 fps), and the
+  sun's shadows from 2.3 to 1.3 ms a frame. Two changes: the soft edges take 8 samples
+  of the shadow map where they took 12, and the splits of the shadow map are no longer
+  read twice and mixed where one hands over to the next (the soft edges hide the
+  hand-over). The shadow map keeps its size and its reach. With the demo holding 144 fps
+  as it is saved (render scale 85%, the lighter shadow map) the same lap ran at 154 fps.
 - **2026-12-26** The benchmark measures in a fixed light: the scene's own hour and
   weather, the clock stopped. The demo's day lasts 24 minutes, so a lap used to be walked
   in whatever light the game had reached. `--vista-hold=0` on the command line runs it
