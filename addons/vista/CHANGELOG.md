@@ -80,3 +80,9 @@ builds from before version 0. They say in what order things were made, nothing m
   match the GDScript. `.github/workflows/native.yml` builds the library for Linux,
   Windows and macOS on GitHub when the native folder or the core scripts change, and
   runs that check on a machine of each.
+- **2026-12-26** First runs of that workflow: the check passes with Godot 4.7-stable on
+  Linux, on Windows and on macOS (Apple Silicon). So a Windows library built the way the
+  one kept here is built loads on Windows and gives the GDScript's numbers, which had not
+  been tried before; the file kept here was built on another machine from the same
+  source and is not the very file that ran. The macOS library can be taken from a run's
+  downloads (see `native/README.md`).
