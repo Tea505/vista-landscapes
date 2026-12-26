@@ -6,6 +6,7 @@ extends Node3D
 ## this node yourself and press Create landscape.
 
 signal build_started
+var _job_t0 := 0
 signal build_finished
 ## A rock was picked up in game.
 signal rock_gathered(position: Vector3)
@@ -1142,6 +1143,7 @@ func _start_build() -> void:
 		# (the scanned plants' photographs are got ready on a worker thread meanwhile)
 		VistaPlantScans.prepare()
 	building = true
+	_job_t0 = Time.get_ticks_usec()
 	progress = 0.02
 	status = "Shaping the land" if _job.need_base else "Growing the details"
 	build_started.emit()
@@ -1533,6 +1535,9 @@ func _apply_result(job: Dictionary) -> void:
 	_build_places()
 	build_times = job.get("times", {})
 	build_times["place"] = Time.get_ticks_usec() - t_place
+	# (from the start of the building to this moment, the worker's stages and the waits
+	# between them included)
+	build_times["total"] = Time.get_ticks_usec() - _job_t0
 	_placing = false
 	building = false
 	progress = 1.0

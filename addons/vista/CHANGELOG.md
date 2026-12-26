@@ -125,3 +125,16 @@ quoted in the guide or in the code; where an entry below names one, it is such a
   very files a run on GitHub built and then checked on a machine of each system, with
   the quick check and the full comparison. `release.yml` makes a release from such a run:
   the addon as a zip with the three systems' libraries.
+- **2026-12-26** The benchmark measures in a fixed light: the scene's own hour and
+  weather, the clock stopped. The demo's day lasts 24 minutes, so a lap used to be walked
+  in whatever light the game had reached. `--vista-hold=0` on the command line runs it
+  with no frame rate held (the full render scale and shadow map); `--vista-hold=144`
+  holds that rate. The standing tests also count spikes (frames 3 ms or more over the
+  middle one) and include a run with nothing of the landscape drawn, to tell slow frames
+  that come from the landscape from those that come from outside the game. The report
+  prices four more ways of making the sun's shadows lighter, a nearer hand-over from the
+  trees' full mesh to their lighter ones, and a plainer ground (no parallax, High's
+  detail, no anti-tiling). It names what the sun's shadows are made with and how long
+  the landscape took to build, and every report is also kept under its date in
+  `user://vista_reports`. `--vista-shots` saves three pictures of the game from places
+  on the lap in `user://vista_shots`.

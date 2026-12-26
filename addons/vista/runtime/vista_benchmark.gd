@@ -234,6 +234,14 @@ func _walk(seconds: float, speed: float, keep := false) -> Dictionary:
 			over += x - mid
 	out.slow = slow
 	out.over_ms = over / slow if slow > 0 else 0.0
+	# (and by a measure that does not move with the middle time: frames that took the
+	# card 3 ms or more over it. Switching a costly part off lowers the middle time, and
+	# the same spike then counted as slow where it had not before.)
+	var spikes := 0
+	for x in v:
+		if x > mid + 3.0:
+			spikes += 1
+	out["spikes"] = spikes
 	var worst := _walk_ms.duplicate()
 	worst.sort()
 	worst.reverse()

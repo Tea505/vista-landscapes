@@ -415,12 +415,18 @@ func benchmark() -> String:
 	_toast_msg("Benchmark: walking one lap…")
 	var held := _held_rate()
 	_quiet = true
+	# the same light for every run: the scene's own hour and weather, the clock stopped
+	var light_line := []
+	var light_back := _bench_light(light_line)
+	await _wait_frames(20)
 	var b := VistaBenchmark.run(lands[0], true)
 	_bench = b
 	var r: Dictionary = await b.finished
 	_toast_msg(VistaBenchmark.line(r))
 	_toast_t = 6.0
 	var lap := b.report_lines()
+	if not light_line.is_empty():
+		lap.append(String(light_line[0]))
 	# (a few frames standing at the start before anything is measured)
 	for i in 30:
 		await get_tree().process_frame
@@ -434,9 +440,68 @@ func benchmark() -> String:
 	var saved := _save_benchmark_report(lap, held)
 	if is_instance_valid(b):
 		b.end()
+	# --vista-shots: pictures of the game as it is drawn here, three places on the lap
+	if "--vista-shots" in OS.get_cmdline_user_args() and is_instance_valid(b):
+		await _save_shots(b)
+	light_back.call()
 	_toast_msg("%s\nReport saved: %s" % [VistaBenchmark.line(r), saved])
 	_toast_t = 14.0
 	return saved
+
+
+## Saves three pictures of the game from places a third of the lap apart, without the
+## overlay, the minimap or the compass: user://vista_shots/shot_1.jpg and so on.
+func _save_shots(b: VistaBenchmark) -> void:
+	DirAccess.make_dir_recursive_absolute("user://vista_shots")
+	var hud_back := _alt_hud()
+	var shown := visible
+	visible = false
+	var lap_m: float = maxf(float(b.get("_lap")), 30.0)
+	for i in 3:
+		b.call("_place", lap_m * float(i) / 3.0)
+		await _wait_frames(45)
+		await RenderingServer.frame_post_draw
+		var img := get_viewport().get_texture().get_image()
+		if img != null:
+			img.save_jpg("user://vista_shots/shot_%d.jpg" % (i + 1), 0.93)
+	visible = shown
+	hud_back.call()
+	print("Vista benchmark: pictures saved in ", ProjectSettings.globalize_path("user://vista_shots"))
+
+
+## Sets the light a benchmark is measured in: the hour and the weather the scene was
+## saved with, the clock and the changing weather stopped. A low sun throws longer
+## shadows over more trees, and the sun's shadows are the costliest part of a frame, so
+## a lap walked at five in the afternoon cannot be compared with one walked at noon.
+## Puts one line for the report into `line` and returns what sets everything back.
+func _bench_light(line: Array) -> Callable:
+	var was := []
+	for l in _landscapes():
+		var a: Variant = l.get("atmosphere")
+		if a == null or not is_instance_valid(a) or not (a.get("settings") is Dictionary) or l.get("recipe") == null:
+			continue
+		var st: Dictionary = a.get("settings")
+		was.append([a, st, st.get("day_length", 0.0), st.get("weather_changes", false), st.get("time_of_day", 12.0), st.get("weather", 0)])
+		st["day_length"] = 0.0
+		st["weather_changes"] = false
+		st["time_of_day"] = float(l.recipe.time_of_day)
+		st["weather"] = int(l.recipe.weather)
+		a.call("apply", st, true)
+		if line.is_empty():
+			var tod := float(l.recipe.time_of_day)
+			line.append("  The light: %02d:%02d, %s, the clock and the weather stopped (the scene's own, the same for every run; the game was at %02d:%02d)" % [
+				int(tod), int(fmod(tod, 1.0) * 60.0), ["clear", "hazy", "overcast", "rain", "storm", "snowfall", "fair"][clampi(int(l.recipe.weather), 0, 6)],
+				int(float(was[-1][4])), int(fmod(float(was[-1][4]), 1.0) * 60.0)])
+	return func() -> void:
+		for w in was:
+			if not is_instance_valid(w[0]):
+				continue
+			var st2: Dictionary = w[1]
+			st2["day_length"] = w[2]
+			st2["weather_changes"] = w[3]
+			st2["time_of_day"] = w[4]
+			st2["weather"] = w[5]
+			(w[0] as Object).call("apply", st2, true)
 
 
 ## The lap again with the frame rate held: the render scale is free to move,
@@ -514,7 +579,8 @@ func _spike_tests(b: VistaBenchmark) -> PackedStringArray:
 	var rows := [["as it is", Callable()],
 		["the clock stopped (sun, sky and their light stand still)", _alt_clock],
 		["no falling leaves, motes, rain or snow (particles)", _alt_particles],
-		["the minimap and compass hidden", _alt_hud]]
+		["the minimap and compass hidden", _alt_hud],
+		["nothing of the landscape drawn (the sky alone)", func() -> Callable: return _hide(_landscapes())]]
 	var wanted := ["Sun and moon shadows", "Tree shadows", "Global light (SDFGI)", "Indirect light (SSIL)", "Ambient occlusion (SSAO)", "Volumetric fog",
 		"Glow", "Water", "Birds, fish, insects", "Grass", "Small plants", "Trees, close-up", "Trees, middle distance", "Sky (flat colour instead)"]
 	for part in _parts():
@@ -522,10 +588,12 @@ func _spike_tests(b: VistaBenchmark) -> PackedStringArray:
 			rows.append(["without: " + String(part[0]), part[1]])
 	rows.append(["as it is, again", Callable()])
 	L.append("")
-	L.append("THE SLOW FRAMES, STANDING STILL  (4 seconds each way at the lap's start; a slow frame is one where the card takes over 1.4 times its middle time; nothing was kept)")
+	L.append("THE SLOW FRAMES, STANDING STILL  (4 seconds each way at the lap's start; a slow frame is one where the card takes over 1.4 times its middle time, a spike one where it takes 3 ms or more over it; nothing was kept)")
 	var base := -1.0
 	var best := ""
 	var best_rate := 1e9
+	var base_spikes := -1.0
+	var sky_spikes := -1.0
 	for row in rows:
 		_cost_text = "Looking for the slow frames: %s ..." % row[0]
 		var undo := Callable()
@@ -543,10 +611,19 @@ func _spike_tests(b: VistaBenchmark) -> PackedStringArray:
 		elif (row[1] as Callable).is_valid() and rate < best_rate:
 			best_rate = rate
 			best = String(row[0])
-		L.append("  %-58s card %5.2f ms  ·  %4.1f slow frames a second%s  ·  the slowest 1%%: %5.1f ms" % [String(row[0]) + ":", r.gpu_ms, rate,
-			", %.1f ms over" % r.over_ms if int(r.slow) > 0 else "", r.low_1pct_ms])
+		L.append("  %-58s card %5.2f ms  ·  %4.1f slow frames a second%s  ·  %4.1f spikes a second  ·  the slowest 1%%: %5.1f ms" % [String(row[0]) + ":", r.gpu_ms, rate,
+			", %.1f ms over" % r.over_ms if int(r.slow) > 0 else "", float(r.get("spikes", 0)) / 4.0, r.low_1pct_ms])
+		if String(row[0]).begins_with("nothing of the landscape"):
+			sky_spikes = float(r.get("spikes", 0)) / 4.0
+		elif String(row[0]) == "as it is":
+			base_spikes = float(r.get("spikes", 0)) / 4.0
 	await _wait_frames(30)
 	_hold_pause(false)
+	if base_spikes >= 0.5 and sky_spikes >= 0.0:
+		if sky_spikes >= base_spikes * 0.5:
+			L.append("  → The spikes (%.1f a second) are there with nothing of the landscape drawn as well (%.1f a second): they do not come from the landscape. Look at what else uses the graphics card: a recorder, an overlay, a browser, another screen." % [base_spikes, sky_spikes])
+		else:
+			L.append("  → The spikes (%.1f a second) all but stop with nothing of the landscape drawn (%.1f a second): they come from drawing it." % [base_spikes, sky_spikes])
 	if base >= 0.75:
 		if best_rate <= base * 0.3:
 			L.append("  → They all but stop with \"%s\": that is where they come from." % best)
@@ -690,6 +767,8 @@ func _benchmark_when_ready(quit_after: bool) -> void:
 			if l.has_method("is_busy") and (not l.get("built_once") or l.is_busy() or (l.has_method("still_preparing") and l.still_preparing())):
 				busy = true
 		if not busy:
+			if _ready_after_ms == 0:
+				_ready_after_ms = Time.get_ticks_msec()
 			# --vista-quality=4 (0 Low to 4 Ultra): the benchmark at that quality, whatever
 			# the scene was saved with. The plants are made again for it, so wait once more.
 			var want := -1
@@ -708,6 +787,21 @@ func _benchmark_when_ready(quit_after: bool) -> void:
 					await get_tree().create_timer(2.0).timeout
 					continue
 			break
+	# --vista-hold=0: the benchmark with no frame rate held, so at the full render scale
+	# and with the full shadow map (the hardest setting, and the one earlier laps were
+	# walked at). --vista-hold=144 and the like hold that rate instead of the scene's own.
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--vista-hold="):
+			var rate := clampi(int(arg.get_slice("=", 1)), 0, 360)
+			for l in _landscapes():
+				if l.get("hold_frame_rate") != null:
+					l.set("hold_frame_rate", rate)
+			if rate == 0:
+				var v := get_viewport()
+				v.scaling_3d_scale = 1.0
+				v.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
+			print("Vista benchmark: frame rate held at ", rate)
+			await get_tree().create_timer(2.0).timeout
 	await get_tree().create_timer(3.0).timeout
 	print("Vista benchmark: starting")
 	var saved := await benchmark()
@@ -725,6 +819,25 @@ func _save_benchmark_report(lap: PackedStringArray, held: int) -> String:
 	L.append("engine %s  ·  window %s  ·  3D scale %.2f mode %d%s  ·  msaa %d  ·  screen-space aa %d  ·  taa %s  ·  %s" % [Engine.get_version_info().string,
 		str(vp.get_visible_rect().size), vp.scaling_3d_scale, vp.scaling_3d_mode, " (auto, holding %d fps%s)" % [held, _lighter_note()] if held > 0 else "", vp.msaa_3d,
 		vp.screen_space_aa, vp.use_taa, _quality_name()])
+	# what the sun's shadows are made with, and how long the world took to be there
+	var atmo_r := _atmosphere()
+	var sun_r: Variant = atmo_r.get("sun") if atmo_r != null else null
+	if sun_r is DirectionalLight3D:
+		var sr := sun_r as DirectionalLight3D
+		var ultra_r := _quality_name() == "Ultra"
+		var size_r := 4096 if ultra_r else int(ProjectSettings.get_setting("rendering/lights_and_shadows/directional_shadow/size", 4096))
+		if atmo_r.get("lighter") == true:
+			size_r /= 2
+		L.append("sun shadows: map %d  ·  %d splits%s  ·  reach %d m  ·  %s edges" % [size_r,
+			4 if sr.directional_shadow_mode == DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS else 2,
+			", blended" if sr.directional_shadow_blend_splits else ", not blended", roundi(sr.directional_shadow_max_distance),
+			"soft" if sr.light_angular_distance > 0.0 else "hard"])
+	var lands_r := _landscapes()
+	if not lands_r.is_empty() and lands_r[0].get("build_times") is Dictionary:
+		var bt: Dictionary = lands_r[0].get("build_times")
+		if bt.has("total"):
+			L.append("loading: the landscape was built in %.1f s (%.1f s of it putting it in place on the main thread)%s" % [float(bt.total) / 1e6,
+				float(bt.get("place", 0)) / 1e6, "  ·  the game was ready to play %.1f s after it started" % (_ready_after_ms / 1000.0) if _ready_after_ms > 0 else ""])
 	L.append("")
 	L.append_array(lap)
 	if _cost_text != "":
@@ -738,7 +851,11 @@ func _save_benchmark_report(lap: PackedStringArray, held: int) -> String:
 	L.append("")
 	L.append_array(audit())
 	var body := "\n".join(L) + "\n"
-	var paths := ["user://vista_benchmark_report.txt"]
+	# (the latest under its plain name, and every one kept under its date, so that an
+	# older run can still be read when a newer one has been made)
+	DirAccess.make_dir_recursive_absolute("user://vista_reports")
+	var paths := ["user://vista_benchmark_report.txt",
+		"user://vista_reports/vista_benchmark_%s.txt" % Time.get_datetime_string_from_system().replace(":", "-")]
 	if OS.has_feature("editor"):
 		paths.append("res://vista_benchmark_report.txt")
 	var saved := ""
@@ -967,6 +1084,7 @@ var _tally_plants := [0, 0, 0]
 var _tally_eye := Vector3.ZERO
 ## No counting while a benchmark measures (see _process).
 var _quiet := false
+var _ready_after_ms := 0
 
 
 func _tally_begin() -> void:
@@ -1175,7 +1293,68 @@ func _alternatives() -> Array:
 		A.append(["Soft shadows from 8 samples instead of 12", _alt_soft, 10])
 	if vp.screen_space_aa != Viewport.SCREEN_SPACE_AA_DISABLED:
 		A.append(["No smoothing of edges (SMAA or FXAA off)", _alt_no_aa, 10])
+	# the close-up trees and the ground, the next costliest: what a nearer hand-over to
+	# the lighter tree mesh and a plainer ground would save
+	var lods := []
+	for n in get_tree().root.find_children("*", "Node3D", true, false):
+		if n is VistaTreeLod:
+			lods.append(n)
+	if not lods.is_empty():
+		var from := float((lods[0] as Node).get("proxy_from"))
+		var reach_t := float((lods[0] as Node).get("hi_dist"))
+		if from > 8.0:
+			A.append(["Trees: the full mesh to %d m instead of %d" % [roundi(from * 0.67), roundi(from)], _alt_trees.bind(lods, "proxy_from", 0.67), 60])
+		A.append(["Trees: close-up meshes to %d m instead of %d" % [roundi(reach_t * 0.7), roundi(reach_t)], _alt_trees.bind(lods, "hi_dist", 0.7), 60])
+	var tmats := []
+	for l in _landscapes():
+		var ms: Variant = l.get("mats")
+		if ms != null and ms.get("terrain") is ShaderMaterial:
+			tmats.append(ms.get("terrain"))
+	if not tmats.is_empty():
+		var tm := tmats[0] as ShaderMaterial
+		if float(tm.get_shader_parameter("parallax_depth")) > 0.0:
+			A.append(["Ground without the depth of its stones (parallax)", _alt_shader.bind(tmats, "parallax_depth", 0.0), 20])
+		if int(tm.get_shader_parameter("ground_detail")) >= 2:
+			A.append(["Ground detail as on High", _alt_shader.bind(tmats, "ground_detail", 1), 20])
+		if bool(tm.get_shader_parameter("anti_tiling")):
+			A.append(["Ground textures repeating plainly (no anti-tiling)", _alt_shader.bind(tmats, "anti_tiling", false), 20])
+	# the sun's shadows, the costliest part: what each way of making them lighter saves
+	var sun_l: Variant = atmo.get("sun") if atmo != null else null
+	if sun_l is DirectionalLight3D and (sun_l as DirectionalLight3D).shadow_enabled:
+		var sl := sun_l as DirectionalLight3D
+		var reach := sl.directional_shadow_max_distance
+		A.append(["Sun shadows reach %d m instead of %d" % [roundi(reach * 0.7), roundi(reach)], _set_all.bind([sl], "directional_shadow_max_distance", reach * 0.7), 20])
+		if sl.directional_shadow_blend_splits:
+			A.append(["Sun shadows not blended between their splits", _set_all.bind([sl], "directional_shadow_blend_splits", false), 20])
+		if sl.directional_shadow_mode == DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS:
+			A.append(["Sun shadows in 2 splits instead of 4", _set_all.bind([sl], "directional_shadow_mode", DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS), 20])
+		if sl.light_angular_distance > 0.0:
+			A.append(["Sun shadows with hard edges (no soft penumbra)", _set_all.bind([sl], "light_angular_distance", 0.0), 20])
 	return A
+
+
+func _alt_trees(lods: Array, prop: String, by: float) -> Callable:
+	var was := []
+	for n in lods:
+		if is_instance_valid(n):
+			was.append([n, n.get(prop)])
+			n.set(prop, float(n.get(prop)) * by)
+			n.set("_dirty", true)
+	return func() -> void:
+		for w in was:
+			if is_instance_valid(w[0]):
+				w[0].set(prop, w[1])
+				w[0].set("_dirty", true)
+
+
+func _alt_shader(mats_list: Array, param: String, value: Variant) -> Callable:
+	var was := []
+	for m in mats_list:
+		was.append([m, (m as ShaderMaterial).get_shader_parameter(param)])
+		(m as ShaderMaterial).set_shader_parameter(param, value)
+	return func() -> void:
+		for w in was:
+			(w[0] as ShaderMaterial).set_shader_parameter(param, w[1])
 
 
 func _alt_soft() -> Callable:
