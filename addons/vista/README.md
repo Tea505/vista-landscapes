@@ -63,6 +63,9 @@ The gallery has three sections: **Earth** (the twelve above), **Never were** (be
 | Aurora taiga | Snowbound conifer woods on a winter night, lantern trees burning amber among them and green curtains of light overhead |
 | Crater groves | Green wooded country pocked with old craters, a pond in the bottom of each, under two moons |
 | Bone desert | A bleached desert of pale mesas and dead trees at noon, stone spires and a ringed world in a white sky |
+| Salt mirror | A white salt flat round a shallow rose-coloured lake, dead trees and crystals standing in the glare under a pale ringed world |
+| Storm reach | Dark slate moors under a storm: rain, low cloud and wind-bent pines among black tors |
+| Verdant spires | Stone towers clothed in jungle rising out of the morning mist above a warm sea |
 
 Each is made only of settings you can change yourself in the **Vista Biome** panel, so they are starting points, not fixed sets. See *Biomes that do not exist* below.
 

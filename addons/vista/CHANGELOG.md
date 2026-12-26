@@ -119,3 +119,4 @@ quoted in the guide or in the code; where an entry below names one, it is such a
   everything on it come out the same to the last number as in the editor, and nothing is
   reported as an error. That is how the uncompressed ground was found. Windows and macOS
   exports have not been tried.
+- **2026-12-26** Three more invented biomes: Salt mirror, Storm reach and Verdant spires.
