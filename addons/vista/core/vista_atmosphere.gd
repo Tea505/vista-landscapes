@@ -49,6 +49,13 @@ var _flash_timer := 6.0
 var _flash := 0.0
 var _base_sun_energy := 1.0
 var _cloud_t := 0.0
+## The sky's own seconds (stars twinkling, an aurora rippling). Every change to the sky's
+## material has the engine make the sky's light on the land again, so this moves only
+## while stars or an aurora are in the sky, and the clouds drift in the same frame as the
+## clock's own step.
+var _sky_time := 0.0
+var _sky_moves := false
+var _ticked := false
 var _cloud_off := Vector2.ZERO
 var _cloud_cover := 0.2
 var camera_provider: Callable
@@ -523,6 +530,7 @@ func _refresh() -> void:
 	sky_mat.set_shader_parameter("ground", ground_c)
 	var airless := bool(s.get("airless", false))
 	sky_mat.set_shader_parameter("stars", 1.0 if airless else 0.0)
+	_sky_moves = airless or _night_f > 0.01
 	sky_mat.set_shader_parameter("cloud_cover", 0.0 if airless else w[0])
 	sky_mat.set_shader_parameter("cloud_dark", w[1])
 	sky_mat.set_shader_parameter("brightness", bright)
@@ -674,8 +682,10 @@ func _run_clock(delta: float) -> void:
 				_wv[i] = move_toward(_wv[i], _wt[i], step)
 				dirty = true
 	_refresh_t -= delta
+	_ticked = false
 	if dirty and _refresh_t <= 0.0:
 		_refresh_t = 0.25
+		_ticked = true
 		_refresh()
 		if day_len > 0.0:
 			time_changed.emit(settings.time_of_day)
@@ -734,8 +744,13 @@ func _process(delta: float) -> void:
 
 	# slowly drifting clouds (only when the game runs, to keep the editor quiet)
 	if not Engine.is_editor_hint():
+		if _sky_moves:
+			_sky_time += delta
+			sky_mat.set_shader_parameter("sky_time", _sky_time)
 		_cloud_t += delta
-		if _cloud_t > 0.5:
+		# (with the clock running the clouds wait for its step, a quarter of a second at
+		# most, so the sky changes in one frame and not in two)
+		if _cloud_t > 0.5 and (_ticked or _cloud_t > 0.8 or float(settings.get("day_length", 0.0)) <= 0.0):
 			_cloud_off += Vector2(0.0012, 0.0006) * _cloud_t * _cur.wind
 			sky_mat.set_shader_parameter("cloud_offset", _cloud_off)
 			clouds_changed.emit(_cloud_cover, _cloud_off)

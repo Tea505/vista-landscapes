@@ -676,6 +676,7 @@ func _trees_in_light(on: bool) -> void:
 
 # Started with --vista-benchmark: waits for the world to be ready, runs the benchmark,
 # and (with --vista-quit) closes the game when the report is saved.
+var _quality_set := false
 func _benchmark_when_ready(quit_after: bool) -> void:
 	var waited := 0.0
 	while waited < 600.0:
@@ -689,8 +690,26 @@ func _benchmark_when_ready(quit_after: bool) -> void:
 			if l.has_method("is_busy") and (not l.get("built_once") or l.is_busy() or (l.has_method("still_preparing") and l.still_preparing())):
 				busy = true
 		if not busy:
+			# --vista-quality=4 (0 Low to 4 Ultra): the benchmark at that quality, whatever
+			# the scene was saved with. The plants are made again for it, so wait once more.
+			var want := -1
+			for arg in OS.get_cmdline_user_args():
+				if arg.begins_with("--vista-quality="):
+					want = clampi(int(arg.get_slice("=", 1)), 0, 5)
+			if want >= 0 and not _quality_set:
+				_quality_set = true
+				var differs := false
+				for l in lands:
+					if l.recipe and int(l.recipe.quality) != want:
+						differs = true
+				if differs:
+					_set_quality(want)
+					print("Vista benchmark: quality set to ", want)
+					await get_tree().create_timer(2.0).timeout
+					continue
 			break
 	await get_tree().create_timer(3.0).timeout
+	print("Vista benchmark: starting")
 	var saved := await benchmark()
 	print("Vista benchmark report: ", saved)
 	if quit_after:

@@ -26,6 +26,10 @@ uniform vec3 aurora_color : source_color = vec3(0.3, 1.0, 0.6);
 uniform float moon_phase = 0.5;           // 0 new moon, 0.25 first quarter, 0.5 full, 0.75 last quarter
 uniform float cloud_detail = 1.0;         // 0: flat clouds (Low), 1: clouds with depth and their own shade
 uniform float cirrus = 0.5;               // thin high cloud
+// Seconds, for the stars' twinkle and the aurora's ripple. It moves only while one of them
+// shows: a sky that reads the engine's own clock has its light on the land (the radiance
+// map) made again without pause, day and night, and keeps the editor drawing.
+uniform float sky_time = 0.0;
 
 // One blurred copy of the noise (`res` texels across, mip `lod`), read with a smooth curve
 // through the texels round the spot instead of straight lines between them. The big
@@ -190,7 +194,7 @@ void sky() {
 			vec3 cp = floor(d);
 			float hs = fract(sin(dot(cp, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
 			float star = step(0.9962, hs) * (1.0 - smoothstep(0.08, 0.35, length(fract(d) - 0.5)));
-			float tw = 0.7 + 0.3 * sin(TIME * (2.0 + hs * 5.0) + hs * 40.0);
+			float tw = 0.7 + 0.3 * sin(sky_time * (2.0 + hs * 5.0) + hs * 40.0);
 			float band = 0.25 * smoothstep(0.6, 0.0, abs(dot(dir, normalize(vec3(0.3, 0.2, 1.0)))));
 			col += (vec3(star * tw) * (0.6 + hs) + vec3(0.05, 0.06, 0.09) * band) * starlight * (1.0 - cloud) * smoothstep(0.0, 0.2, y);
 		}
@@ -261,10 +265,10 @@ void sky() {
 	if (aurora > 0.0 && night > 0.0 && y > 0.02) {
 		// curtains hanging over the far sky, rippling slowly
 		vec2 au = dir.xz / (y + 0.25);
-		float fold = texture(noise_tex, vec2(au.x * 0.11 + TIME * 0.004, au.y * 0.03)).r;
-		float line = texture(noise_tex, vec2(au.x * 0.5 + fold * 0.8, TIME * 0.006)).g;
+		float fold = texture(noise_tex, vec2(au.x * 0.11 + sky_time * 0.004, au.y * 0.03)).r;
+		float line = texture(noise_tex, vec2(au.x * 0.5 + fold * 0.8, sky_time * 0.006)).g;
 		float curtain = smoothstep(0.52, 0.8, fold) * (0.5 + 0.5 * line);
-		float rays = 0.6 + 0.4 * sin(au.x * 40.0 + fold * 30.0 + TIME * 0.6);
+		float rays = 0.6 + 0.4 * sin(au.x * 40.0 + fold * 30.0 + sky_time * 0.6);
 		float band = smoothstep(0.04, 0.3, y) * (1.0 - smoothstep(0.45, 0.95, y));
 		vec3 ac = mix(aurora_color, aurora_color.brg, smoothstep(0.3, 0.8, y));
 		col += ac * curtain * rays * band * aurora * night * 1.4 * (1.0 - cloud);
