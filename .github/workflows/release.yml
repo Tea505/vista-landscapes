@@ -1,0 +1,61 @@
+# Makes a release: builds and checks the native library on Linux, Windows and macOS
+# (the Native library workflow), puts the three into the addon, zips it and attaches the
+# zip to a GitHub release. Started by hand: Actions > Release > Run workflow.
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag of the release (v0, v1, ...)"
+        required: true
+        default: v0
+      draft:
+        description: "Leave it as a draft"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  native:
+    uses: ./.github/workflows/native.yml
+
+  release:
+    needs: native
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Take the libraries just built
+        uses: actions/download-artifact@v4
+        with:
+          pattern: vista-native-*
+          path: addons/vista/native/bin
+          merge-multiple: true
+
+      - name: Zip the addon and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          DRAFT: ${{ inputs.draft }}
+        run: |
+          grep -q '^macos\.' addons/vista/native/vista_native.gdextension || cat >> addons/vista/native/vista_native.gdextension <<'LINES'
+          macos.debug = "res://addons/vista/native/bin/libvista_native.macos.template_debug.universal.dylib"
+          macos.release = "res://addons/vista/native/bin/libvista_native.macos.template_release.universal.dylib"
+          LINES
+          name="vista-landscapes-${TAG}"
+          mkdir -p "dist/${name}"
+          cp -R addons "dist/${name}/addons"
+          cp LICENSE README.md "dist/${name}/"
+          ls -l "dist/${name}/addons/vista/native/bin"
+          (cd dist && zip -qr "${name}.zip" "${name}")
+          notes="Vista Landscapes ${TAG#v} for Godot 4.7. Copy the addons/vista folder from the zip into your project and enable the plugin. The zip holds the native library for Windows, Linux and macOS. What changed: addons/vista/CHANGELOG.md."
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" "dist/${name}.zip" --clobber
+          else
+            flags=""
+            if [ "${DRAFT}" = "true" ]; then flags="--draft"; fi
+            gh release create "${TAG}" --target "${GITHUB_SHA}" --title "Vista Landscapes ${TAG#v}" --notes "${notes}" ${flags} "dist/${name}.zip"
+          fi

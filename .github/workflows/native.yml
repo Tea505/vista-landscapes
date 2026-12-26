@@ -18,6 +18,7 @@ on:
       - "addons/vista/core/**"
       - ".github/workflows/native.yml"
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
@@ -82,10 +83,10 @@ jobs:
           path: addons/vista/native/bin/*.${{ matrix.platform }}.*
           if-no-files-found: error
 
-      - name: List the macOS library in the extension file
+      - name: List the macOS library in the extension file, if it is not listed
         if: matrix.platform == 'macos'
         run: |
-          cat >> addons/vista/native/vista_native.gdextension <<'LINES'
+          grep -q '^macos\.' addons/vista/native/vista_native.gdextension || cat >> addons/vista/native/vista_native.gdextension <<'LINES'
           macos.debug = "res://addons/vista/native/bin/libvista_native.macos.template_debug.universal.dylib"
           macos.release = "res://addons/vista/native/bin/libvista_native.macos.template_release.universal.dylib"
           LINES
