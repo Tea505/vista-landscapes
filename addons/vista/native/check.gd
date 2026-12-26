@@ -7,8 +7,8 @@ extends SceneTree
 ##   godot --headless --path <project> -s addons/vista/native/check.gd
 ##
 ## It ends with exit code 0 when everything is the same and 1 otherwise, so a build
-## machine can tell. The demo project's tests/native.gd compares every kernel on whole
-## landscapes; this one needs nothing but the addon.
+## machine can tell. compare.gd in this folder compares every kernel on whole landscapes
+## and takes a few minutes; this one is quick.
 
 const N := 129
 const SIZE := 256.0

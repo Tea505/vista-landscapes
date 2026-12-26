@@ -100,3 +100,6 @@ quoted in the guide or in the code; where an entry below names one, it is such a
     the collision takes 80 ms where it took 113. A baked scene keeps its nodes.
   - A tree crown's data (about 15 times quicker). The rest of the tree builder stays in
     GDScript: it runs once for each kind of tree and is read from a cache after that.
+- **2026-12-26** The full comparison of the library with the GDScript is part of the
+  addon (`addons/vista/native/compare.gd`, the demo's `tests/native.gd` before) and
+  runs on GitHub on Linux, Windows and macOS with the quick check.

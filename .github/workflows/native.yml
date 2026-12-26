@@ -1,6 +1,6 @@
 # Builds the native library (addons/vista/native) for Linux, Windows and macOS, and runs
-# addons/vista/native/check.gd with Godot on each: the library must load there and give
-# the GDScript's numbers to the last bit.
+# addons/vista/native/check.gd and compare.gd with Godot on each: the library must load
+# there and give the GDScript's numbers to the last bit.
 #
 # Each platform is a chain of its own, so that one of them waiting for a machine (macOS
 # runners can be scarce) does not hold up the others.
@@ -102,6 +102,11 @@ jobs:
           "godot/${{ matrix.godot_bin }}" --headless --path project -s addons/vista/native/check.gd 2>&1 | tee check.log
           grep -q "check: all the same" check.log
 
+      - name: Compare every kernel on whole landscapes
+        run: |
+          "godot/${{ matrix.godot_bin }}" --headless --path project -s addons/vista/native/compare.gd 2>&1 | tee compare.log
+          grep -q "native differing in all: 0" compare.log
+
   # Windows: cross-compiled with MinGW on Linux, as the libraries kept in the repository
   # are, then checked on a Windows machine.
   windows-build:
@@ -163,3 +168,8 @@ jobs:
           "godot/Godot_v${GODOT_VERSION}_win64_console.exe" --headless --path project --import || true
           "godot/Godot_v${GODOT_VERSION}_win64_console.exe" --headless --path project -s addons/vista/native/check.gd 2>&1 | tee check.log
           grep -q "check: all the same" check.log
+
+      - name: Compare every kernel on whole landscapes
+        run: |
+          "godot/Godot_v${GODOT_VERSION}_win64_console.exe" --headless --path project -s addons/vista/native/compare.gd 2>&1 | tee compare.log
+          grep -q "native differing in all: 0" compare.log

@@ -34,7 +34,13 @@ the engine's own random numbers, sin and cos), so a map is the same with or with
 `tests/edge.gd` in the demo project compares the two on the patches past the edge.
 The library says which version of the kernels it holds (`version()`, 8 now); the scripts
 also accept a version 2 to 7 library, and then do in GDScript what that version lacks.
-`tests/native.gd` in the demo project compares what versions 4 to 8 added.
+`compare.gd` in this folder compares every kernel since version 4 with the GDScript on
+whole landscapes (nine kinds), and ends with `native differing in all: 0` and exit code
+0 when all is the same. It takes a few minutes:
+
+```
+godot --headless --path <a project with the addon> -s addons/vista/native/compare.gd
+```
 
 `check.gd` in this folder checks a library where it was built, with nothing but the
 addon: that it loads in that Godot, and that erosion, distance fields, blurs, rays and
@@ -48,7 +54,7 @@ godot --headless --path <that project> -s addons/vista/native/check.gd     # exi
 `.github/workflows/native.yml` does both on GitHub whenever this folder changes: it
 builds the debug and release libraries for Linux, Windows (cross-compiled with MinGW, as
 the ones kept here) and macOS (universal), keeps them with the run for download, and runs
-`check.gd` with Godot 4.7 on a Linux, a Windows and a macOS machine. The macOS library is
+`check.gd` and `compare.gd` with Godot 4.7 on a Linux, a Windows and a macOS machine. The macOS library is
 not kept in this folder yet: take it from a run's downloads, put it in `bin/` and add
 
 ```
