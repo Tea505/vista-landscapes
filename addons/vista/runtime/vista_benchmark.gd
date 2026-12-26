@@ -186,13 +186,13 @@ func walk_test(metres: float) -> Dictionary:
 	return await _walk(metres / SPEED, SPEED)
 
 
-## The same standing at the lap's start for `seconds` (since 2.51): what is slow while
+## The same standing at the lap's start for `seconds`: what is slow while
 ## nothing moves is slow by the clock, not by the ground covered.
 func stand_test(seconds: float) -> Dictionary:
 	return await _walk(seconds, 0.0)
 
 
-## The whole lap again (since 2.51), for walking it with the frame rate held: the result
+## The whole lap again, for walking it with the frame rate held: the result
 ## has every frame's time ("frames_ms") and render scale ("scales") as well.
 func lap_test() -> Dictionary:
 	return await _walk(_lap, SPEED, true)

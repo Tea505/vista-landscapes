@@ -137,7 +137,7 @@ vec2 hm_uv(vec2 xz) {
 #include "res://addons/vista/shaders/wind.gdshaderinc"
 
 const float SWAY_PACE = 0.95;
-const float SWAY_REACH = 0.57;   // (0.95 until 2.37: the sway is four tenths smaller)
+const float SWAY_REACH = 0.57;   // (0.95 at first: the sway is four tenths smaller)
 
 void vertex() {
 	bool plant = layer > 0.5;

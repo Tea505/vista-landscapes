@@ -129,7 +129,7 @@ static func build(kind: String) -> ArrayMesh:
 	match kind:
 		"grass":
 			# (22 blades of three segments, wider: 110 triangles; 34 of four, 238,
-			# until 2.31. The clump covers as much and bends as smoothly at any distance
+			# at first. The clump covers as much and bends as smoothly at any distance
 			# it is drawn at.)
 			return _grass_clump(22, 3, 0.34, Vector2(0.12, 0.8), Vector2(0.0115, 0.028), 99, true)
 		"grass_lo":

@@ -48,7 +48,7 @@ static func get_mesh(kind: String) -> Mesh:
 		"branch": m = _branch()
 	# Rocks, logs and the like carry lighter versions of themselves, which Godot draws when
 	# the difference is under its mesh threshold (see VistaTrees._bark_lods), in the picture
-	# and in the shadows (since 2.31).
+	# and in the shadows.
 	if kind in LOD_KINDS and m is ArrayMesh and (m as ArrayMesh).get_surface_count() == 1:
 		var am := m as ArrayMesh
 		var arrays := am.surface_get_arrays(0)

@@ -35,7 +35,7 @@ const SHADERS := "res://addons/vista/shaders/"
 ## its own (see VistaPlayer for what it does with yours; the demo project's res://player/
 ## is an example). Empty: nothing is spawned; put your character in the scene yourself.
 @export var player_scene: PackedScene
-## (the name this had before 2.1)
+## (the name this had before version 0)
 var spawn_walker_in_game: bool:
 	set(v): spawn_player_in_game = v
 	get: return spawn_player_in_game
@@ -1909,7 +1909,7 @@ func _lod_ranges() -> Array:
 	# (the ground's shading is worked out for every pixel from the height map, so these only
 	# set how fine the outline of the land is; at these distances a triangle of the finer
 	# mesh would be under three or four pixels wide at 1080p)
-	# (Ultra: 200, 530 and 1300 m until 2.21, 160, 430 and 1050 until 2.23. The ground is
+	# (Ultra: 200, 530 and 1300 m at first, 160, 430 and 1050 at first. The ground is
 	# drawn in these meshes into the shadows too, and its shading comes from the ground
 	# info picture, not the mesh: past 100 m the 2 m mesh only shapes the skyline.)
 	var r: Array = [[80.0, 210.0, 520.0], [110.0, 300.0, 760.0], [160.0, 430.0, 1050.0], [80.0, 240.0, 600.0]][quality_level()]
@@ -1946,7 +1946,7 @@ var _hold_no_up := 0.0
 ## the engine draws everything that can move a second time each frame, and in a Vista
 ## world that is nearly everything (grass, plants, trees). Measured on an RTX 3080 Ti on
 ## Ultra at 2560x1440: 77% with FSR 1 took 1.9 ms off the card's frame, 77% with FSR 2
-## took 0.7 ms off and added 828 draw calls. FSR 2 was the only one used until 2.47.
+## took 0.7 ms off and added 828 draw calls. FSR 2 was the only one used at first.
 @export_enum("FSR 1", "FSR 2") var hold_upscaler := 0
 
 
@@ -2199,7 +2199,7 @@ func _apply_quality() -> void:
 
 
 ## The size of the ground's pieces, each drawn at one level of detail: half the scatter's
-## chunks on maps up to 1 km (since 2.23), so the finest mesh can end closer without the
+## chunks on maps up to 1 km, so the finest mesh can end closer without the
 ## piece under the player's feet ever being a coarse one.
 func _piece_size() -> float:
 	return CHUNK * 0.5 if size <= 1024.0 else CHUNK
@@ -2752,9 +2752,9 @@ func _kind_setup(kind: String) -> Dictionary:
 				# Vista's own trees (VistaTrees): the close-up mesh, a lighter one further
 				# out, then billboards. Their materials are on the meshes.
 				d.builtin = true
-				# (a tenth nearer than before 2.11.1: the close-up trees have more branches now,
+				# (a tenth nearer than before version 0: the close-up trees have more branches now,
 				# and this keeps what they cost where it was)
-				# (Ultra until 2.19: 100 and 380 m; past 200 m a tree is under 30 pixels tall at 1440p,
+				# (Ultra at first: 100 and 380 m; past 200 m a tree is under 30 pixels tall at 1440p,
 				# where its 300 to 1,100 triangles are mostly smaller than a pixel. Together with the shadows below, that was
 				# about 9 million triangles a frame in a forest at 1440p, more than the light
 				# and every effect together cost.)
@@ -2766,13 +2766,13 @@ func _kind_setup(kind: String) -> Dictionary:
 			if d.mesh == null:
 				# leafy bushes from VistaTrees (their materials are on the mesh): the full bush
 				# close by, and past `split` metres a lighter one (see _build_shrub_lod)
-				# (both thinned since 2.31: 55 and 60% of the leaf cards, each grown to cover
+				# (both thinned: 55 and 60% of the leaf cards, each grown to cover
 				# as much, and the stems' lighter version; see VistaTrees.species_lite)
 				d.mesh = VistaTrees.species_mesh(VistaTrees.bush_for(recipe.preset))
 				d.far = VistaTrees.species_lite(VistaTrees.bush_for(recipe.preset), 0, true, 0.3)
 				d["bush"] = VistaTrees.bush_for(recipe.preset)
 				d["split"] = [24.0, 30.0, 36.0, 36.0][q]
-			# (Ultra: 64 and 330 m until 2.19)
+			# (Ultra: 64 and 330 m at first)
 			d.near = [120.0, 180.0, 260.0, 250.0][q]
 		"rock":
 			d.mesh = _user_mesh(recipe.rock_mesh)
@@ -3127,7 +3127,7 @@ func _build_tree_lod(kind: String, per: Dictionary, setup: Dictionary, bill: boo
 		var g := {"kind": kind, "variant": vi, "data": by_variant[vi], "hi": VistaTrees.mesh(kind, vi), "lo": VistaTrees.mesh(kind, vi, true)}
 		# (Ultra: the close-up trees past proxy_from in a lighter mesh; the other qualities
 		# already start the middle-distance mesh about there)
-		# (every quality since 2.31; Ultra only before)
+		# (every quality; Ultra only before)
 		g["mid"] = VistaTrees.mesh_lite(kind, vi)
 		g["near_shadow"] = g["lo"]
 		g["lo"] = VistaTrees.mesh_lite(kind, vi, true)
@@ -3496,7 +3496,7 @@ func _build_grass() -> void:
 			if q == 0 and String(L.mesh) in VistaPlants.LITTER:
 				continue
 			if use_scans and VistaPlantScans.has(String(L.mesh)):
-				# One scan stands at each spot (since 2.49: see VistaGrassField._share), where
+				# One scan stands at each spot (see VistaGrassField._share), where
 				# every scan of the kind used to stand in the others. Twice the spots for a
 				# kind of three or more, half as many again for a kind of two: the ground is
 				# as covered as it was, by separate plants, with fewer triangles.
@@ -3534,7 +3534,7 @@ func _build_grass() -> void:
 			# their ring; further out the same plant stands in a lighter mesh. The full plants
 			# have patches sized to their ring (about a third of its width, at least four
 			# steps of the lattice): a patch reaching far outside its ring has the shader turn
-			# away most of its plants, corner by corner, and 2.15's 32 m patches had the
+			# away most of its plants, corner by corner, and the first 32 m patches had the
 			# heaviest meshes worked through about four times over. The lighter meshes
 			# further out keep larger patches, which cost fewer draw calls.
 			var split := maxf(reach * 0.2, 8.0)
@@ -3663,7 +3663,7 @@ func _grass_land_changed(rect: Rect2i = Rect2i()) -> void:
 
 
 ## The grass as a lattice that follows the camera, with the shader working out every clump
-## (Vista before 2.15). Baked scenes still use it: they have no worker threads of Vista's
+## (Vista before version 0). Baked scenes still use it: they have no worker threads of Vista's
 ## to work out patches, and saved this way they need nothing but the map's pictures.
 ## Returns the parent node (not added to the scene), or null when there is no grass.
 func _lattice_grass() -> MultiMeshInstance3D:
@@ -3690,7 +3690,7 @@ func _lattice_grass() -> MultiMeshInstance3D:
 				# On Ultra the nearest grass shades the ground under it: the tiles within
 				# 7 m. A blade's shadow is a centimetre or two wide; further out than that
 				# it is under a pixel, and the sun's softening has blurred it into the
-				# ground's own shade (until 2.14 the whole 13 m ring threw one).
+				# ground's own shade (at first the whole 13 m ring threw one).
 				var tb: AABB = tile_mmi.custom_aabb
 				var near := Vector2(clampf(0.0, tb.position.x, tb.end.x), clampf(0.0, tb.position.z, tb.end.z)).length()
 				if near < 7.0:
@@ -4088,7 +4088,7 @@ func _on_look_changed(wet: float, snow: float, autumn: float, winter: float, win
 	# High and Ultra with fast lighting: woods and the insides of crowns shut out the sky's
 	# light, as SDFGI does on Ultra
 	var like_ultra := (recipe.quality == VistaRecipe.QUALITY_ULTRA_FAST or quality_level() == 2) and not recipe.airless
-	# (Ultra has a share of it too since 2.43: its woods read as lit from within)
+	# (Ultra has a share of it too: its woods read as lit from within)
 	var deep := quality_level() == 3 and not recipe.airless
 	VistaTrees.set_shade(0.8 if like_ultra else (0.45 if deep else 0.0))
 	t.set_shader_parameter("woods_shade", 0.75 if like_ultra else (0.5 if deep else 0.0))
@@ -4807,7 +4807,7 @@ func harvest_kind(hit: Dictionary) -> String:
 
 
 ## Picks up a rock that a ray hit (a result of intersect_ray). Returns true when one was
-## taken. (`_push` is not used: it was the way a chopped tree fell, before 2.8.)
+## taken. (`_push` is not used: it was the way a chopped tree fell, before version 0.)
 func harvest_hit(hit: Dictionary, _push: Vector3 = Vector3.ZERO) -> bool:
 	if not harvest_in_game or hit.is_empty():
 		return false
@@ -5059,7 +5059,7 @@ func _apply_state(st: Dictionary) -> void:
 	for h in st.get("harvested", []):
 		var kind: String = h[0]
 		if kind != "rock":
-			# (a save from before 2.8 may list chopped trees: they stand again)
+			# (a save from before version 0 may list chopped trees: they stand again)
 			continue
 		var origin: Vector3 = h[1]
 		harvested.append([kind, origin])

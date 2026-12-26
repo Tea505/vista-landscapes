@@ -252,7 +252,7 @@ func _fill_menu() -> void:
 			Viewport.DEBUG_DRAW_LIGHTING, Viewport.DEBUG_DRAW_PSSM_SPLITS][i])
 	row2.add_child(vo)
 	# the picture drawn at a lower resolution and brought up to the screen's by FSR 1, to
-	# see what that would buy on this computer (FSR 2 until 2.47: with it the engine
+	# see what that would buy on this computer (FSR 2 at first: with it the engine
 	# draws nearly everything in a Vista world twice, which took back what it saved)
 	var row3 := HBoxContainer.new()
 	_menu.add_child(row3)
@@ -439,7 +439,7 @@ func benchmark() -> String:
 	return saved
 
 
-## The lap again with the frame rate held (since 2.51): the render scale is free to move,
+## The lap again with the frame rate held: the render scale is free to move,
 ## and the report says where it went and how many frames made the rate. Empty when no
 ## frame rate is being held.
 func _hold_lap(b: VistaBenchmark, held: int) -> PackedStringArray:
@@ -502,7 +502,7 @@ func _hold_lap(b: VistaBenchmark, held: int) -> PackedStringArray:
 	return L
 
 
-## Where the slow frames come from (since 2.51). On an RTX 3080 Ti two or three frames a
+## Where the slow frames come from. On an RTX 3080 Ti two or three frames a
 ## second took the card 11 to 13 ms instead of 7, standing still as well as walking, with
 ## the global light on or off. This stands at the lap's start and counts them for a few
 ## seconds with each thing that works by the clock switched off in turn. Nothing is kept.
@@ -596,7 +596,7 @@ func _alt_hud() -> Callable:
 				(n as CanvasLayer).visible = true
 
 
-## (Not part of the benchmark since 2.51: two runs on an RTX 3080 Ti showed as many slow
+## (Not part of the benchmark: two runs on an RTX 3080 Ti showed as many slow
 ## frames with the global light off as with it on. Kept for looking at it by hand.)
 ## The global light (SDFGI) takes in new ground as the camera moves: every 2 m it draws
 ## what stands on the newly covered ground into its volumes, in one frame. This walks
@@ -774,7 +774,7 @@ func _process(delta: float) -> void:
 	if _mode == 0:
 		return
 	_t -= delta
-	# What is drawn near the camera is counted a little each frame (since 2.50), and not
+	# What is drawn near the camera is counted a little each frame, and not
 	# at all while a benchmark walks: counted in one go once a second, as it was, it took
 	# the main thread about 6 ms each time with three thousand MultiMeshes in the scene.
 	# That was a slow frame a second whenever this overlay was open, and most of the slow
@@ -1107,7 +1107,7 @@ func _parts() -> Array:
 		for n in get_tree().root.find_children("*", "DirectionalLight3D", true, false):
 			all.append(n)
 			# (the sky turns the sun's shadows back on whenever it updates, which in the game
-			# is every few frames: until 2.13 this row measured nothing)
+			# is every few frames: at first this row measured nothing)
 			(n as Node).set_meta("vista_shadows_held_off", true)
 		var undo := _set_all(all, "shadow_enabled", false)
 		return func() -> void:
@@ -1170,7 +1170,7 @@ func _alternatives() -> Array:
 		A.append(["Sun shadow map %d instead of %d" % [atlas / 2, atlas], _alt_atlas.bind(atlas, bits), 20])
 	# (Ultra's soft shadows read the shadow map 12 times to find how soft and 12 more to
 	# shade, for every lit pixel; with 8 and 8 they looked the same in pictures side by
-	# side. What that saves on this card: since 2.49)
+	# side. What that saves on this card:)
 	if ultra:
 		A.append(["Soft shadows from 8 samples instead of 12", _alt_soft, 10])
 	if vp.screen_space_aa != Viewport.SCREEN_SPACE_AA_DISABLED:
@@ -1267,7 +1267,7 @@ func _grass_parts(plants: bool) -> Array:
 	var out := []
 	for g in _grass_nodes():
 		if not plants:
-			# (the parent held the close ring until 2.12; now every ring is in its children)
+			# (the parent held the close ring at first; now every ring is in its children)
 			var mmi := g as MultiMeshInstance3D
 			if mmi and mmi.multimesh:
 				out.append(_Swap.new(mmi))
@@ -1319,7 +1319,7 @@ func _hide(nodes: Array) -> Callable:
 
 
 ## Switches an effect of the environment off and keeps it off (Vista's sky switches its
-## effects back on whenever it updates: until 2.13 these rows measured nothing, or the
+## effects back on whenever it updates: at first these rows measured nothing, or the
 ## effect being set up again).
 func _hold_off(en: Environment, prop: String) -> Callable:
 	if en == null:
@@ -1431,7 +1431,7 @@ func measure_parts() -> void:
 		_cost_panel.visible = true
 		# On, off, on again: the cost is the off frames against both on runs, so a slow
 		# drift (grass being worked out, trees re-sorted, a hitch) counts half as much and
-		# a one-off spike not at all (each run is the median of its frames). Until 2.17 a
+		# a one-off spike not at all (each run is the median of its frames). At first a
 		# single on and off run let one hitch show as a part costing 2 ms, or less than
 		# nothing.
 		var on := await _sample()

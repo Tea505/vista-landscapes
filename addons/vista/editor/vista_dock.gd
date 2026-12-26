@@ -54,10 +54,10 @@ const ADVANCED := ["detail", "base_height", "edge_cover", "horizon_hills", "edge
 	"forest_edge_width", "path_width", "road_width", "palm_share", "cliff_density", "tree_billboards", "deadwood",
 	"ground_saturation", "high_cloud", "moon_phase", "cloud_shadows", "day_length", "weather_changes", "weather_minutes",
 	"crater_size", "spire_height",
-	# (since 2.49)
+	#
 	"valley_width", "mesa_steps", "island_count", "crater_depth", "canyon_width", "river_depth", "conifer_share", "grass_height",
 	"fog_distance"]
-## Whole cards that show only with "Advanced" switched on (since 2.49): tools most
+## Whole cards that show only with "Advanced" switched on: tools most
 ## landscapes are made without.
 const ADVANCED_CARDS := ["Neighbouring maps", "Endless world", "Import a height map", "Holes for caves", "Your own zones",
 	"Ground textures", "Models", "Mix two", "From a picture"]

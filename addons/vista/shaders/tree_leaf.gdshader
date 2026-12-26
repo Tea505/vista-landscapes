@@ -19,7 +19,7 @@ uniform float drop_v = 1.0;            // leaves above this texture row fall in 
 uniform float alpha_cut = 0.45;
 uniform float sway = 1.0;
 uniform float flutter = 0.03;
-// bushes (since 2.32): a waxy sheen on the leaves, and fresher, lighter growth at the
+// bushes: a waxy sheen on the leaves, and fresher, lighter growth at the
 // outside of the bush with deeper green within
 uniform float gloss = 0.0;
 uniform float fresh = 0.0;

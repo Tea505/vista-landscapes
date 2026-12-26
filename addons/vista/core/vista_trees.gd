@@ -328,10 +328,10 @@ static func mesh_lite(kind: String, variant: int, far := false, keep := 0.0) -> 
 ## (5,000 to 9,000 triangles) and the middle-distance one (300 to 1,100) there was nothing.
 ##
 ## far: the same made of the middle-distance mesh (60% of its cards), for Ultra's trees
-## from 70 m, which are 25 to 100 pixels tall at 1440p (since 2.23).
+## from 70 m, which are 25 to 100 pixels tall at 1440p.
 ## keep: the share of the leaf cards kept (0: the usual 0.55, or 0.6 for far). Under 0.5
 ## the trunk and boughs are at their lightest version too: that is the mesh for trees
-## from 150 m (since 2.49), which are 60 pixels tall or less at 1440p.
+## from 150 m, which are 60 pixels tall or less at 1440p.
 static func species_lite(sp: String, shape := 0, far := false, keep := 0.0) -> ArrayMesh:
 	if keep <= 0.0:
 		keep = 0.6 if far else 0.55

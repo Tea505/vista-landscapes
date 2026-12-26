@@ -3,7 +3,7 @@ render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_sc
 
 // Heights and masks, all in landscape space (map centred on the origin).
 uniform sampler2D heightmap : filter_linear_mipmap, repeat_disable;
-// (VistaGroundInfo, since 2.15) per height-map cell: the drop across it along x and z, and
+// (VistaGroundInfo) per height-map cell: the drop across it along x and z, and
 // hollow_s, hollow_l: read once here instead of from seven height-map reads
 uniform sampler2D ground_info : filter_linear, repeat_disable;
 uniform float info_on = 0.0;
@@ -12,9 +12,9 @@ uniform sampler2D splat1 : filter_linear, repeat_disable;
 uniform sampler2D edges : filter_linear, repeat_disable;
 uniform sampler2DArray albedo_layers : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 // the same pictures read plainly (trilinear): for the large, soft second read that breaks
-// up their repeats, where anisotropic filtering's extra taps buy nothing (since 2.28)
+// up their repeats, where anisotropic filtering's extra taps buy nothing
 uniform sampler2DArray albedo_layers_soft : source_color, filter_linear_mipmap, repeat_enable;
-// (trilinear since 2.20: at the grazing angles where anisotropic filtering differs, the
+// (trilinear: at the grazing angles where anisotropic filtering differs, the
 // ground's small bumps are lost in the light anyway, and it was a third of the reads)
 uniform sampler2DArray normal_layers : filter_linear_mipmap, repeat_enable;
 uniform sampler2D noise_tex : filter_linear_mipmap, repeat_enable;
@@ -325,7 +325,7 @@ void fragment() {
 		vec2 slide = eye.xz / max(eye.y, 0.3) * parallax_depth * (1.0 - smoothstep(7.0, 12.0, dist)) * smoothstep(0.72, 0.86, slope_y);
 		float dsc = layer_scale[dom];
 		// (the heights are only steps of a slide: one plain read each, a step blurrier
-		// than the picture, not the picture's filtered ones; four steps, five until 2.20)
+		// than the picture, not the picture's filtered ones; four steps, five at first)
 		vec2 hsz = vec2(textureSize(albedo_layers, 0).xy);
 		float hlod = log2(max(max(length(gx), length(gy)) / dsc * max(hsz.x, hsz.y), 1e-6)) + 1.0;
 		for (int k = 0; k < 3; k++) {

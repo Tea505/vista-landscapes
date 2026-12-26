@@ -140,7 +140,7 @@ static func bake(land: VistaLandscape, dir: String, with_navigation: bool, progr
 	for k in ["terrain", "water", "river", "conifer", "broadleaf", "rock", "grass", "road", "bridge"]:
 		mats[k] = _clone_mat(land.mats[k], tex_map)
 	(mats.terrain as ShaderMaterial).set_shader_parameter("view_mode", 0)
-	# (the baked scene works the slope out from the height map itself, as before 2.15: the
+	# (the baked scene works the slope out from the height map itself, as before version 0: the
 	# landscape's ground-info picture is drawn live and cannot be saved with it)
 	(mats.terrain as ShaderMaterial).set_shader_parameter("info_on", 0.0)
 	(mats.terrain as ShaderMaterial).set_shader_parameter("ground_info", null)

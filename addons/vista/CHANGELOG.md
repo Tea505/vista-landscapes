@@ -8,8 +8,8 @@ the benchmark's report).
 
 The first public version: everything described in [README.md](README.md).
 
-Numbers such as "(2.49)" or "since 2.51" in the guide and in comments in the code are
-builds from before version 0. They say in what order things were made, nothing more.
+Builds from before version 0 carried numbers of their own (2.x). They are no longer
+quoted in the guide or in the code; where an entry below names one, it is such a build.
 
 ### Since version 0
 

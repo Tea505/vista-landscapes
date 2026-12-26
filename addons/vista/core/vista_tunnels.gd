@@ -433,7 +433,7 @@ static func build(t: Dictionary, h: PackedFloat32Array, n: int, size: float) -> 
 	return {"arrays": arrays, "faces": faces, "rocks": rocks, "box": box.grow(0.5)}
 
 
-## The inside of the cave dressed (since 2.49): rock hanging from the roof and standing
+## The inside of the cave dressed: rock hanging from the roof and standing
 ## under it, and fallen stones along the foot of the walls, more of all three in the
 ## chamber. Part of the tunnel's own mesh (its rock, its light), not of its collision:
 ## the hanging rock stops above head height and the rest lies where the walls curve in.

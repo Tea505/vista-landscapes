@@ -156,7 +156,7 @@ void fragment() {
 	AO_LIGHT_AFFECT = deep * 0.85;
 	ALBEDO *= mix(1.0, 0.72, deep);
 	SPECULAR = 0.35 * (1.0 - deep * 0.8);
-	// Damp rock (since 2.49): the floor stands wet in patches from a few metres in, the
+	// Damp rock: the floor stands wet in patches from a few metres in, the
 	// hanging rock drips, and water runs down the walls in streaks. Darker and smoother,
 	// so the light from the mouth lies along the floor when you look out.
 	float pool = smoothstep(0.42, 0.62, texture(noise_tex, lpos.xz * 0.09).g);

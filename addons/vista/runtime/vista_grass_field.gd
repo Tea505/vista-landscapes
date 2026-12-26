@@ -3,7 +3,7 @@ class_name VistaGrassField
 extends RefCounted
 ## The grass and small plants, kept in square patches of ground that stay where they are.
 ##
-## Until 2.15 the grass was a lattice of clumps that travelled with the camera, and the
+## At first the grass was a lattice of clumps that travelled with the camera, and the
 ## shader worked out every clump again for every corner of every blade, every frame, in
 ## every pass (depth, colour and shadow): where it stands, how high the ground is there,
 ## whether anything grows there at all and what colour it is, from about ten texture
@@ -705,7 +705,7 @@ func _fill(ch: Dictionary, mmi: MultiMeshInstance3D, pi: int) -> void:
 ## The plants of a patch that take mesh `which` of `count`: each plant's mesh is fixed
 ## by where it stands, so a plant is the same one from every part and on every visit.
 ##
-## Until 2.49 every part of a kind held all of the patch's plants and the shader was to
+## At first every part of a kind held all of the patch's plants and the shader was to
 ## hide those that were another part's. It did so only until the scans' material took
 ## the grass material's settings, a second or so into the game: from then on every mesh
 ## of a kind stood at every spot, three ferns in one another, five stones, four handfuls
@@ -803,7 +803,7 @@ static func _pack2(a: float, b: float) -> float:
 
 ## Works out the clumps of one layer in the square patch [x0, x0 + s) × [z0, z0 + s):
 ## {"buf": 16 floats a clump (a MultiMesh buffer with custom data), "ylo", "yhi"}.
-## Exactly the sums the shader did for each clump (grass.gdshader before 2.15).
+## Exactly the sums the shader did for each clump (grass.gdshader before version 0).
 static func patch(L: Dictionary, S: Dictionary, x0: float, z0: float, s: float) -> Dictionary:
 	# (in C++ where the native library is loaded: the same clumps, quicker. Until its
 	# version 3 that was only the patches whose clumps all lie inside the map, or all of

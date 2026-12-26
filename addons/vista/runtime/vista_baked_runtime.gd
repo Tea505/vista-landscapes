@@ -468,7 +468,7 @@ func harvest_hit(hit: Dictionary, _push: Vector3 = Vector3.ZERO) -> bool:
 		return false
 	var kind: String = cs.get_meta("harvest")
 	if kind != "rock":
-		# (trees cannot be chopped; a scene baked before 2.8 may still mark its trunks)
+		# (trees cannot be chopped; a scene baked before version 0 may still mark its trunks)
 		return false
 	var origin: Vector3 = cs.get_meta("origin")
 	cs.queue_free()

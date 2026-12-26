@@ -230,11 +230,11 @@ func _set_ultra(on: bool) -> void:
 		# (at half the screen's size, like the indirect light: shade this soft is the same
 		# from a half-size buffer, for a quarter of the work)
 		rs.environment_set_ssao_quality(RenderingServer.ENV_SSAO_QUALITY_HIGH, true, 0.5, 2, 50.0, 300.0)
-		# (Medium since 2.41: 0.7 ms at 1440p on High for light this soft)
+		# (Medium: 0.7 ms at 1440p on High for light this soft)
 		rs.environment_set_ssil_quality(RenderingServer.ENV_SSIL_QUALITY_MEDIUM, true, 0.5, 4, 50.0, 300.0)
 		rs.environment_set_volumetric_fog_volume_size(96, 96)
 		rs.environment_set_volumetric_fog_filter_active(true)
-		# (8 rays a probe since 2.41, 16 before: the light is the same once settled, and
+		# (8 rays a probe, 16 before: the light is the same once settled, and
 		# settles over more frames)
 		rs.environment_set_sdfgi_ray_count(RenderingServer.ENV_SDFGI_RAY_COUNT_8)
 		# (the bounced light follows the sun over 16 frames instead of 4: the sun moves a
@@ -271,14 +271,14 @@ func _set_ultra(on: bool) -> void:
 	var vp := get_viewport()
 	if on:
 		_viewport_before = {"msaa": vp.msaa_3d, "aa": vp.screen_space_aa, "aniso": vp.anisotropic_filtering_level}
-		# SMAA, a pass over the finished picture: until 2.13 this was 4× MSAA, which draws
+		# SMAA, a pass over the finished picture: at first this was 4× MSAA, which draws
 		# every edge four times over and, at 1440p in a forest, cost about as much as all
 		# the trees' shadows
 		if vp.msaa_3d == Viewport.MSAA_DISABLED and not vp.use_taa and vp.screen_space_aa == Viewport.SCREEN_SPACE_AA_DISABLED:
 			vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_SMAA
 		# (8×: the ground at a grazing angle looks the same as with 16×, which reads up to
 		# twice as many texels for every ground layer of every pixel)
-		# (8x until 2.29: on the ground's rough textures, under grass, 4x is not told from it,
+		# (8x at first: on the ground's rough textures, under grass, 4x is not told from it,
 		# and at eye level nearly every ground pixel is at a slant and paid for all 8)
 		vp.anisotropic_filtering_level = Viewport.ANISOTROPY_4X
 	elif not _viewport_before.is_empty():
@@ -545,7 +545,7 @@ func _refresh() -> void:
 
 	var fog_d := maxf(float(s.get("fog_distance", 900.0)), 50.0)
 	if not _under:
-		# (in clear weather a quarter thinner since 2.43: at 100 m the haze was already a
+		# (in clear weather a quarter thinner: at 100 m the haze was already a
 		# tenth of the picture, a bright veil over the shade of woods seen across a meadow)
 		env.fog_density = 1.0 / fog_d * float(w[3]) * (0.72 if float(w[3]) <= 1.01 else 1.0)
 		var ft: Color = s.get("fog_tint", Color.WHITE)
@@ -583,7 +583,7 @@ func _refresh() -> void:
 		env.sdfgi_read_sky_light = true
 		env.sdfgi_bounce_feedback = 0.45
 		env.sdfgi_y_scale = Environment.SDFGI_Y_SCALE_75_PERCENT
-		# (0.8 since 2.43: under trees the light bounced off sunlit ground and leaves was
+		# (0.8: under trees the light bounced off sunlit ground and leaves was
 		# filling the shade)
 		env.sdfgi_energy = 0.8
 	env.ssil_enabled = ultra
@@ -611,10 +611,10 @@ func _refresh() -> void:
 		# clear weather on Ultra: only enough haze to carry the sun's shafts
 		_vol_base *= 0.14
 	env.volumetric_fog_density = _vol_base * _vol_alt
-	# (0.5 since 2.43, 0.65 before: towards a low sun the haze lit up as a white veil)
+	# (0.5, 0.65 before: towards a low sun the haze lit up as a white veil)
 	env.volumetric_fog_anisotropy = 0.5
 	env.volumetric_fog_length = [96.0, 96.0, 160.0, 300.0][clampi(quality, 0, 3)]
-	# (0.2 since 2.43, 0.6 before: bounced light poured into the haze laid a bright veil over
+	# (0.2, 0.6 before: bounced light poured into the haze laid a bright veil over
 	# the shade of a wood)
 	env.volumetric_fog_gi_inject = 0.2 if ultra and not fast else 0.0
 	var vt: Color = s.get("fog_tint", Color.WHITE)
@@ -628,7 +628,7 @@ func _refresh() -> void:
 		mist_volume.visible = vol and mist > 0.01
 
 	# (past this the ground's own hill shadows take over: see far_shadow in the terrain)
-	# (Ultra: 300 m until 2.19. The same atlas over less ground: the shadows close by are a
+	# (Ultra: 300 m at first. The same atlas over less ground: the shadows close by are a
 	# little sharper, and a third less is drawn into them.)
 	sun.directional_shadow_max_distance = [90.0, 160.0, 150.0, 115.0][clampi(quality, 0, 3)] * clampf(float(s.get("shadow_scale", 1.0)), 0.4, 1.0)
 	# Low: the sun's shadows in two steps instead of four. They reach 90 m there, which two
