@@ -482,6 +482,35 @@ func normal_at(x: float, z: float) -> Vector3:
 	return Vector3(height_at(x - e, z) - height_at(x + e, z), 2.0 * e, height_at(x, z - e) - height_at(x, z + e)).normalized()
 
 
+## The ground's height at many local points at once (each a Vector2 of x, z): the same
+## numbers as height_at gives one by one, in one call (in C++ where the native library
+## is loaded). For placing many things, or for a crowd that asks where the ground is.
+func heights_at(points: PackedVector2Array) -> PackedFloat32Array:
+	var out := PackedFloat32Array()
+	if heights.is_empty():
+		out.resize(points.size())
+		return out
+	var nat := VistaFast.native4()
+	if nat:
+		return nat.heights_at(heights, n, size, points)
+	out.resize(points.size())
+	for k in points.size():
+		out[k] = VistaHeightfield.sample(heights, n, size, points[k].x, points[k].y)
+	return out
+
+
+## The ground's normal at many local points at once: normal_at for each.
+func normals_at(points: PackedVector2Array) -> PackedVector3Array:
+	var nat := VistaFast.native4()
+	if nat and not heights.is_empty():
+		return nat.normals_at(heights, n, size, points)
+	var out := PackedVector3Array()
+	out.resize(points.size())
+	for k in points.size():
+		out[k] = normal_at(points[k].x, points[k].y)
+	return out
+
+
 ## The ground's slope in degrees at a local x, z (0 level, 90 a wall).
 func slope_at(x: float, z: float) -> float:
 	return rad_to_deg(acos(clampf(normal_at(x, z).y, 0.0, 1.0)))

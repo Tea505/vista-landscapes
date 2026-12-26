@@ -381,11 +381,34 @@ func _dispatch() -> void:
 
 
 func _work(jobs: Array) -> void:
-	for job in jobs:
-		var out := VistaGrassField.patch(job.layer, job.src, job.x * job.size, job.z * job.size, job.size)
+	var nat := VistaFast.native4()
+	var i := 0
+	while i < jobs.size():
+		var job: Dictionary = jobs[i]
+		var S: Dictionary = job.src
+		var edge0: VistaEdge = S.get("edge")
+		if nat and (edge0 == null or edge0.reach <= 0.0 or S.has("edge_data")):
+			# (a run of patches of one layer goes to the native library in one call, which
+			# reads the layer and the map once for all of them)
+			var j := i
+			var origins := PackedFloat64Array()
+			while j < jobs.size() and is_same(jobs[j].layer, job.layer) and is_same(jobs[j].src, S) and jobs[j].size == job.size:
+				origins.append(jobs[j].x * jobs[j].size)
+				origins.append(jobs[j].z * jobs[j].size)
+				j += 1
+			var nz: PackedByteArray = VistaEdge._noise[0] if VistaEdge._noise_w > 0 else PackedByteArray()
+			var outs: Array = nat.grass_patches(job.layer, S, origins, job.size, nz, VistaEdge._noise_w, VistaEdge._noise_h)
+			_mutex.lock()
+			for k in outs.size():
+				_results.append([jobs[i + k].key, jobs[i + k].token, outs[k]])
+			_mutex.unlock()
+			i = j
+			continue
+		var out := VistaGrassField.patch(job.layer, S, job.x * job.size, job.z * job.size, job.size)
 		_mutex.lock()
 		_results.append([job.key, job.token, out])
 		_mutex.unlock()
+		i += 1
 
 
 ## Works out every patch of the whole map now, on `threads` worker threads (one by
@@ -597,6 +620,9 @@ func _fill(ch: Dictionary, mmi: MultiMeshInstance3D, pi: int) -> void:
 ## of a kind stood at every spot, three ferns in one another, five stones, four handfuls
 ## of sticks, each worked out and drawn.
 static func _share(buf: PackedFloat32Array, which: int, count: int) -> PackedFloat32Array:
+	var nat := VistaFast.native4()
+	if nat:
+		return nat.share(buf, which, count)
 	var out := PackedFloat32Array()
 	for k in range(0, buf.size() - 15, 16):
 		var v := sin(buf[k + 3] * 12.9898 + buf[k + 11] * 78.233) * 43758.5453

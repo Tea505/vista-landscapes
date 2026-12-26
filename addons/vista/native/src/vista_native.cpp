@@ -36,6 +36,11 @@ void VistaNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("blur", "src", "m", "radius"), &VistaNative::blur);
 	ClassDB::bind_method(D_METHOD("blur_part", "src", "m", "radius", "j0", "j1", "c0", "c1"), &VistaNative::blur_part);
 	ClassDB::bind_method(D_METHOD("grass_patch", "layer", "src", "x0", "z0", "s", "noise", "noise_w", "noise_h"), &VistaNative::grass_patch);
+	ClassDB::bind_method(D_METHOD("grass_patches", "layer", "src", "origins", "s", "noise", "noise_w", "noise_h"), &VistaNative::grass_patches);
+	ClassDB::bind_method(D_METHOD("share", "buf", "which", "count"), &VistaNative::share);
+	ClassDB::bind_method(D_METHOD("heights_at", "h", "n", "size", "points"), &VistaNative::heights_at);
+	ClassDB::bind_method(D_METHOD("normals_at", "h", "n", "size", "points"), &VistaNative::normals_at);
+	ClassDB::bind_method(D_METHOD("raycast", "h", "n", "size", "from", "dir", "max_dist"), &VistaNative::raycast);
 	ClassDB::bind_method(D_METHOD("weigh", "p", "j0", "j1", "i0", "i1"), &VistaNative::weigh);
 	ClassDB::bind_method(D_METHOD("version"), &VistaNative::version);
 }
@@ -731,62 +736,97 @@ static double edge_height(const EdgeData &E, double x, double z) {
 
 // VistaGrassField.patch, line for line. The clumps past the map's edge stand on the land
 // VistaEdge draws there (S["edge_data"]); without it they are left out, as before version 3.
-Dictionary VistaNative::grass_patch(const Dictionary &L, const Dictionary &S, double x0, double z0, double s, const PackedByteArray &p_noise, int noise_w, int noise_h) const {
-	const double sp = L["step"];
+// What a patch reads, taken out of the layer's and the map's dictionaries once: a batch of
+// patches (grass_patches) shares it, where one patch at a time read it over for each.
+struct PatchCtx {
+	bool ok = false;
+	double sp = 1.0, salt_x = 0.0, salt_y = 0.0;
+	bool plant = false;
+	PackedFloat32Array h_arr;
+	PackedByteArray s0_arr, s1_arr, ed_arr, holes_arr, noise_arr;
+	int n = 0, m = 0, hole_m = 0, noise_w = 0, noise_h = 0;
+	double size = 0.0, water = 0.0, density = 0.0, pdens = 0.0;
+	Vector4 w0, w1, wk;
+	double most = 0.0, steep_a = 1.0, steep_b = 1.6;
+	bool have_holes = false;
+	EdgeData E;
+};
+
+static void patch_ctx_read(const Dictionary &L, const Dictionary &S, const PackedByteArray &p_noise, int noise_w, int noise_h, PatchCtx &C) {
+	C.sp = L["step"];
 	const Vector2 salt = L["salt"];
-	const double salt_x = salt.x;
-	const double salt_y = salt.y;
-	const bool plant = int(L["kind"]) == 1;
-	const PackedFloat32Array h_arr = S["h"];
-	const int n = S["n"];
-	const double size = S["size"];
-	const int m = S["m"];
-	const PackedByteArray s0_arr = S["s0"];
-	const PackedByteArray s1_arr = S["s1"];
-	const PackedByteArray ed_arr = S["ed"];
-	const PackedByteArray holes_arr = S.get("holes", PackedByteArray());
-	const int hole_m = S.get("hole_m", 0);
-	const double water = S["water"];
-	const double density = S["density"];
-	const double pdens = S["plant_density"];
-	const float *h = h_arr.ptr();
-	const uint8_t *s0px = s0_arr.ptr();
-	const uint8_t *s1px = s1_arr.ptr();
-	const uint8_t *edpx = ed_arr.ptr();
-	const uint8_t *holes = holes_arr.ptr();
-	const uint8_t *noise = p_noise.ptr();
+	C.salt_x = salt.x;
+	C.salt_y = salt.y;
+	C.plant = int(L["kind"]) == 1;
+	C.h_arr = S["h"];
+	C.n = S["n"];
+	C.size = S["size"];
+	C.m = S["m"];
+	C.s0_arr = S["s0"];
+	C.s1_arr = S["s1"];
+	C.ed_arr = S["ed"];
+	C.holes_arr = S.get("holes", PackedByteArray());
+	C.hole_m = S.get("hole_m", 0);
+	C.water = S["water"];
+	C.density = S["density"];
+	C.pdens = S["plant_density"];
+	C.noise_arr = p_noise;
+	C.noise_w = noise_w;
+	C.noise_h = noise_h;
+	const Dictionary P = L.get("plant", Dictionary());
+	C.w0 = P.get("w0", Vector4());
+	C.w1 = P.get("w1", Vector4());
+	C.wk = P.get("wk", Vector4());
+	const double sway = P.get("sway", 0.0);
+	C.most = C.density;
+	if (C.plant) {
+		C.most = (g_maxf(g_maxf(C.w0.x, C.w0.y), g_maxf(C.w0.z, C.w0.w)) + g_maxf(g_maxf(C.w1.x, C.w1.y), g_maxf(C.w1.z, C.w1.w)) + double(C.wk.x) + double(C.wk.y) + double(C.wk.z)) * C.sp * C.sp * C.pdens;
+	}
+	C.steep_a = sway > 0.05 ? 0.55 : 1.0;
+	C.steep_b = sway > 0.05 ? 0.85 : 1.6;
+	C.have_holes = C.hole_m > 1 && C.holes_arr.size() == int64_t(C.hole_m) * C.hole_m;
+	edge_read(S.get("edge_data", Dictionary()), C.E);
+	const int64_t mm = int64_t(C.m) * C.m * 4;
+	C.ok = C.n > 1 && C.h_arr.size() >= int64_t(C.n) * C.n && C.ed_arr.size() >= mm && C.s0_arr.size() >= mm && C.s1_arr.size() >= mm;
+}
+
+// One patch's clumps, 16 floats each, added to buf; ylo and yhi take in their ground.
+static void patch_core(const PatchCtx &C, double x0, double z0, double s, std::vector<float> &buf, double &ylo, double &yhi) {
+	const double sp = C.sp;
+	const double salt_x = C.salt_x;
+	const double salt_y = C.salt_y;
+	const bool plant = C.plant;
+	const int n = C.n;
+	const double size = C.size;
+	const int m = C.m;
+	const int hole_m = C.hole_m;
+	const double water = C.water;
+	const double density = C.density;
+	const double pdens = C.pdens;
+	const float *h = C.h_arr.ptr();
+	const uint8_t *s0px = C.s0_arr.ptr();
+	const uint8_t *s1px = C.s1_arr.ptr();
+	const uint8_t *edpx = C.ed_arr.ptr();
+	const uint8_t *holes = C.holes_arr.ptr();
+	const uint8_t *noise = C.noise_arr.ptr();
+	const int noise_w = C.noise_w;
+	const int noise_h = C.noise_h;
 	const double hf = size * 0.5;
 	const double e = size / double(n - 1);
 	const double uvk = double(n - 1) / double(n) / size;
 	const double uvb = 0.5 / double(n);
-	const Dictionary P = L.get("plant", Dictionary());
-	const Vector4 w0 = P.get("w0", Vector4());
-	const Vector4 w1 = P.get("w1", Vector4());
-	const Vector4 wk = P.get("wk", Vector4());
-	const double sway = P.get("sway", 0.0);
-	double most = density;
-	if (plant) {
-		most = (g_maxf(g_maxf(w0.x, w0.y), g_maxf(w0.z, w0.w)) + g_maxf(g_maxf(w1.x, w1.y), g_maxf(w1.z, w1.w)) + double(wk.x) + double(wk.y) + double(wk.z)) * sp * sp * pdens;
-	}
-	const double steep_a = sway > 0.05 ? 0.55 : 1.0;
-	const double steep_b = sway > 0.05 ? 0.85 : 1.6;
-	std::vector<float> buf;
-	double ylo = INFINITY;
-	double yhi = -INFINITY;
+	const Vector4 w0 = C.w0;
+	const Vector4 w1 = C.w1;
+	const Vector4 wk = C.wk;
+	const double most = C.most;
+	const double steep_a = C.steep_a;
+	const double steep_b = C.steep_b;
 	const int i0 = int(std::ceil(x0 / sp));
 	const int i1 = int(std::ceil((x0 + s) / sp));
 	const int j0 = int(std::ceil(z0 / sp));
 	const int j1 = int(std::ceil((z0 + s) / sp));
-	const bool have_holes = hole_m > 1 && holes_arr.size() == int64_t(hole_m) * hole_m;
-	EdgeData E;
-	edge_read(S.get("edge_data", Dictionary()), E);
-	if (h_arr.size() < int64_t(n) * n || ed_arr.size() < int64_t(m) * m * 4 || s0_arr.size() < int64_t(m) * m * 4 || s1_arr.size() < int64_t(m) * m * 4) {
-		Dictionary res;
-		res["buf"] = PackedFloat32Array();
-		res["ylo"] = 0.0;
-		res["yhi"] = 0.0;
-		return res;
-	}
+	const bool have_holes = C.have_holes;
+	const EdgeData &E = C.E;
 	for (int cj = j0; cj < j1; cj++) {
 		for (int ci = i0; ci < i1; ci++) {
 			const double cx = double(ci);
@@ -900,6 +940,9 @@ Dictionary VistaNative::grass_patch(const Dictionary &L, const Dictionary &S, do
 			yhi = g_maxf(yhi, ground);
 		}
 	}
+}
+
+static Dictionary patch_result(std::vector<float> &buf, double ylo, double yhi) {
 	PackedFloat32Array out;
 	out.resize(int64_t(buf.size()));
 	if (!buf.empty()) {
@@ -913,6 +956,146 @@ Dictionary VistaNative::grass_patch(const Dictionary &L, const Dictionary &S, do
 	res["ylo"] = ylo;
 	res["yhi"] = yhi;
 	return res;
+}
+
+Dictionary VistaNative::grass_patch(const Dictionary &L, const Dictionary &S, double x0, double z0, double s, const PackedByteArray &p_noise, int noise_w, int noise_h) const {
+	PatchCtx C;
+	patch_ctx_read(L, S, p_noise, noise_w, noise_h, C);
+	std::vector<float> buf;
+	double ylo = INFINITY;
+	double yhi = -INFINITY;
+	if (C.ok) {
+		patch_core(C, x0, z0, s, buf, ylo, yhi);
+	}
+	return patch_result(buf, ylo, yhi);
+}
+
+// Many patches of one layer in one call: origins holds x0, z0 of each, s is their side.
+// The same clumps as grass_patch gives for each, in the same order.
+Array VistaNative::grass_patches(const Dictionary &L, const Dictionary &S, const PackedFloat64Array &p_origins, double s, const PackedByteArray &p_noise, int noise_w, int noise_h) const {
+	PatchCtx C;
+	patch_ctx_read(L, S, p_noise, noise_w, noise_h, C);
+	Array res;
+	const int64_t count = p_origins.size() / 2;
+	res.resize(count);
+	const double *o = p_origins.ptr();
+	std::vector<float> buf;
+	for (int64_t k = 0; k < count; k++) {
+		buf.clear();
+		double ylo = INFINITY;
+		double yhi = -INFINITY;
+		if (C.ok) {
+			patch_core(C, o[k * 2], o[k * 2 + 1], s, buf, ylo, yhi);
+		}
+		res[k] = patch_result(buf, ylo, yhi);
+	}
+	return res;
+}
+
+// VistaGrassField._share: of a patch's clumps (16 floats each), those that take mesh
+// `which` of `count`. A clump's mesh is fixed by where it stands.
+PackedFloat32Array VistaNative::share(const PackedFloat32Array &p_buf, int which, int count) const {
+	const int64_t total = p_buf.size();
+	const float *b = p_buf.ptr();
+	std::vector<float> keep;
+	keep.reserve(size_t(total / (count > 0 ? count : 1)) + 16);
+	for (int64_t k = 0; k + 15 < total; k += 16) {
+		const double v = std::sin(double(b[k + 3]) * 12.9898 + double(b[k + 11]) * 78.233) * 43758.5453;
+		int pick = int((v - std::floor(v)) * double(count));
+		if (pick > count - 1) {
+			pick = count - 1;
+		}
+		if (pick == which) {
+			keep.insert(keep.end(), b + k, b + k + 16);
+		}
+	}
+	PackedFloat32Array out;
+	out.resize(int64_t(keep.size()));
+	if (!keep.empty()) {
+		memcpy(out.ptrw(), keep.data(), keep.size() * sizeof(float));
+	}
+	return out;
+}
+
+// ------------------------------------------------------------------ asking the land
+// VistaLandscape.height_at for many points at once: points are local x, z.
+PackedFloat32Array VistaNative::heights_at(const PackedFloat32Array &p_h, int n, double size, const PackedVector2Array &p_points) const {
+	PackedFloat32Array out;
+	const int64_t count = p_points.size();
+	out.resize(count);
+	if (n < 2 || p_h.size() < int64_t(n) * n) {
+		out.fill(0.0f);
+		return out;
+	}
+	const float *h = p_h.ptr();
+	const Vector2 *pt = p_points.ptr();
+	float *w = out.ptrw();
+	for (int64_t k = 0; k < count; k++) {
+		w[k] = float(hf_sample(h, n, size, pt[k].x, pt[k].y));
+	}
+	return out;
+}
+
+// VistaLandscape.normal_at for many points at once.
+PackedVector3Array VistaNative::normals_at(const PackedFloat32Array &p_h, int n, double size, const PackedVector2Array &p_points) const {
+	PackedVector3Array out;
+	const int64_t count = p_points.size();
+	out.resize(count);
+	Vector3 *w = out.ptrw();
+	if (n < 2 || p_h.size() < int64_t(n) * n) {
+		for (int64_t k = 0; k < count; k++) {
+			w[k] = Vector3(0, 1, 0);
+		}
+		return out;
+	}
+	const float *h = p_h.ptr();
+	const Vector2 *pt = p_points.ptr();
+	const double e = size / double(n - 1);
+	for (int64_t k = 0; k < count; k++) {
+		const double x = pt[k].x;
+		const double z = pt[k].y;
+		w[k] = Vector3(real_t(hf_sample(h, n, size, x - e, z) - hf_sample(h, n, size, x + e, z)), real_t(2.0 * e),
+				real_t(hf_sample(h, n, size, x, z - e) - hf_sample(h, n, size, x, z + e))).normalized();
+	}
+	return out;
+}
+
+// VistaHeightfield.raycast, line for line: where a ray first meets the ground, or nil.
+Variant VistaNative::raycast(const PackedFloat32Array &p_h, int n, double size, const Vector3 &from, const Vector3 &dir, double max_dist) const {
+	if (n < 2 || p_h.size() < int64_t(n) * n) {
+		return Variant();
+	}
+	const float *h = p_h.ptr();
+	const double half = size * 0.5;
+	const double step = g_maxf(size / double(n - 1), 0.5);
+	double t = 0.0;
+	bool prev_above = true;
+	double prev_t = 0.0;
+	while (t < max_dist) {
+		const Vector3 p = from + dir * real_t(t);
+		if (std::abs(double(p.x)) <= half && std::abs(double(p.z)) <= half) {
+			const double gh = hf_sample(h, n, size, p.x, p.z);
+			const bool above = double(p.y) > gh;
+			if (!above && prev_above && t > 0.0) {
+				double a = prev_t;
+				double b = t;
+				for (int it = 0; it < 12; it++) {
+					const double mid = (a + b) * 0.5;
+					const Vector3 pm = from + dir * real_t(mid);
+					if (double(pm.y) > hf_sample(h, n, size, pm.x, pm.z)) {
+						a = mid;
+					} else {
+						b = mid;
+					}
+				}
+				return from + dir * real_t((a + b) * 0.5);
+			}
+			prev_above = above;
+		}
+		prev_t = t;
+		t += step * (1.0 + t / 400.0);
+	}
+	return Variant();
 }
 
 // ------------------------------------------------------------------ ground weights

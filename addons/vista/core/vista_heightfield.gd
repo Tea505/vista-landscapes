@@ -1490,6 +1490,9 @@ static func _erode_dab(delta: PackedFloat32Array, h: PackedFloat32Array, n: int,
 static func raycast(h: PackedFloat32Array, n: int, size: float, from: Vector3, dir: Vector3, max_dist: float = 6000.0) -> Variant:
 	if h.is_empty():
 		return null
+	var nat := VistaFast.native4()
+	if nat:
+		return nat.raycast(h, n, size, from, dir, max_dist)
 	var half := size * 0.5
 	var step := maxf(size / float(n - 1), 0.5)
 	var t := 0.0

@@ -4,7 +4,8 @@ extends RefCounted
 ## The native maths library (addons/vista/native), when it is loaded.
 ##
 ## Building a landscape's heaviest grid maths (the erosion, the distance fields and the blurs
-## of the zones, the grass patches) runs in C++ when the VistaNative library could be loaded
+## of the zones, the grass patches), and since version 4 of the library heights and normals
+## for many points at once and the ray against the ground, runs in C++ when the VistaNative library could be loaded
 ## for this platform (Windows and Linux, 64-bit), and in GDScript otherwise. Both give the
 ## same numbers to the last bit, so a map is the same either way; the library only makes it
 ## quicker.
@@ -25,6 +26,14 @@ static var version := 0
 ## Whether the library also works out the grass and plants past the map's edge.
 static func does_edge() -> bool:
 	return native() != null and version >= 3
+
+
+## The library, when it is version 4 or later: patches of grass and plants a batch at a
+## call, which plants take which mesh, heights and normals for many points at once, and
+## the ray against the ground. Null otherwise (the GDScript versions run).
+static func native4() -> Object:
+	var nat := native()
+	return nat if nat != null and version >= 4 else null
 
 
 ## The VistaNative object, or null where the library is not loaded (or `enabled` is off).
@@ -54,9 +63,10 @@ static func native() -> Object:
 		return null
 	var o: Object = ClassDB.instantiate("VistaNative")
 	# (a library of another version, with other kernels: not used. Version 2 is version 3
-	# without the land past the map's edge, which GDScript then keeps working out.)
+	# without the land past the map's edge, and version 3 is version 4 without the batches,
+	# the many points at once and the ray: GDScript does what the loaded version lacks.)
 	var v := int(o.call("version")) if o != null and o.has_method("version") else 0
-	if v != 2 and v != 3:
+	if v < 2 or v > 4:
 		status = "the library is another version"
 		return null
 	version = v

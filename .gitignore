@@ -6,3 +6,6 @@ vista_baked/
 vista_export/
 vista_benchmark_report.txt
 vista_debug_report.txt
+*.os
+*.o
+*.obj

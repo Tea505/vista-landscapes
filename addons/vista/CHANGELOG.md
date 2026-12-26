@@ -23,3 +23,12 @@ builds from before version 0. They say in what order things were made, nothing m
   card, where the saving is likely small.
 - **2026-12-26** `-- --vista-benchmark --vista-quality=4` runs the benchmark on Ultra
   whatever the scene was saved with.
+- **2026-12-26** More in C++ (version 4 of the native library; the scripts still accept
+  versions 2 and 3). Patches of grass and plants go to the library a run at a call, which
+  reads the layer and the map once for the run: making every patch of a 512 m map up
+  front took 5.8 s instead of 6.7 s on two slow cores. Which plants of a patch take which
+  scanned mesh is worked out in C++ (5 times quicker). New: `heights_at(points)` and
+  `normals_at(points)` on a landscape (20,000 points in 2 to 4 ms; 60 to 70 ms one by
+  one), and `raycast` runs in C++ (about 15 times quicker). `tests/native.gd` checks each
+  against the GDScript to the last bit. The Windows library is built but not yet run on
+  Windows.

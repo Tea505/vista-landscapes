@@ -355,6 +355,8 @@ $Landscape.harvest_hit(ray_result)              # pick up the rock a ray hit
 $Landscape.harvest_kind(ray_result)             # "rock" or ""
 $Landscape.surface_at($Landscape.to_local(pos)) # "grass", "rock", "sand", "snow", "water", …
 $Landscape.height_at(x, z)                      # ground height at a local x, z; also normal_at() and slope_at() (degrees)
+$Landscape.heights_at(points)                   # the same for a PackedVector2Array of local x, z in one call (C++ where the library is loaded); normals_at(points) likewise
+$Landscape.raycast(from, direction)             # where a ray in world space first meets the ground, or null (bullets, line of sight, placing things)
 $Landscape.generate_random("island_chain")      # a brand new world (empty string keeps the type)
 $Landscape.save_state("user://world.save")      # and load_state() when the game starts again
 $Landscape.rock_gathered.connect(func(pos): stone += 1)
