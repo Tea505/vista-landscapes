@@ -4273,9 +4273,14 @@ func build_collision(everywhere: bool = false) -> Node3D:
 	var sp := size / float(n - 1)
 	shape.map_width = n
 	shape.map_depth = n
-	var data := heights.duplicate()
-	for k in data.size():
-		data[k] /= sp
+	var data: PackedFloat32Array
+	var nat := VistaFast.native7()
+	if nat != null:
+		data = nat.call("divided", heights, sp)
+	if data.size() != heights.size():
+		data = heights.duplicate()
+		for k in data.size():
+			data[k] /= sp
 	var cover := _cut_holes(data)
 	shape.map_data = data
 	var cs := CollisionShape3D.new()

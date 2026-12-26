@@ -55,9 +55,47 @@ static func pack_slope(nrm: Vector3) -> float:
 	return 2.0 + float(clampi(roundi(gx * 15.5 + 15.5), 0, 31) * 32 + clampi(roundi(gz * 15.5 + 15.5), 0, 31))
 
 
+## For tests: with keep_inputs on, the last call's inputs are kept (copies) in last_inputs.
+static var keep_inputs := false
+static var last_inputs := []
+
+
+## The ground that is cut away (painted holes and the mouths of tunnels), as one byte a
+## cell: [bytes, cells a side], or [empty, 0] where nothing is cut.
+static func _holes_of(r: Dictionary, masks: Dictionary) -> Array:
+	var m: int = masks.m
+	var holes := PackedByteArray()
+	var hm := 0
+	var hres := int(r.get("holes_res", 0))
+	if hres > 1 and not PackedByteArray(r.get("holes", PackedByteArray())).is_empty():
+		holes = PackedByteArray(r.holes).decompress(hres * hres, FileAccess.COMPRESSION_ZSTD)
+		hm = hres
+	# (and where a tunnel's mouth is cut: see VistaTunnels)
+	var th: PackedByteArray = r.get("_tunnel_holes", PackedByteArray())
+	if th.size() == m * m:
+		if hm == m:
+			for q in m * m:
+				if th[q] != 0:
+					holes[q] = 255
+		elif hm == 0:
+			holes = th
+			hm = m
+	return [holes, hm]
+
+
 static func compute(r: Dictionary, h: PackedFloat32Array, n: int, masks: Dictionary) -> Dictionary:
 	var size: float = r.map_size
 	CHUNK = VistaRecipe.chunk_size_for(size)
+	if keep_inputs:
+		last_inputs = [r.duplicate(true), h.duplicate(), n, masks.duplicate(true)]
+	# (in C++ where version 5 of the native library is loaded: the same things in the same
+	# places, to the last bit. A tree's species is still picked here, by VistaTrees.)
+	var nat := VistaFast.native5()
+	if nat:
+		var cut := _holes_of(r, masks)
+		var res: Dictionary = nat.scatter(r, h, n, masks, CHUNK, cut[0], cut[1], VistaTrees.pick, VistaTrees.variant_of, VistaTrees.SHAPES)
+		if not res.is_empty():
+			return res
 	var m: int = masks.m
 	var cell: float = masks.cell
 	var zone: PackedByteArray = masks.zone
@@ -79,22 +117,10 @@ static func compute(r: Dictionary, h: PackedFloat32Array, n: int, masks: Diction
 	var out := {}
 	for kd in KINDS:
 		out[kd] = {}
-	var hres := int(r.get("holes_res", 0))
-	if hres > 1 and not PackedByteArray(r.get("holes", PackedByteArray())).is_empty():
-		out["_holes"] = PackedByteArray(r.holes).decompress(hres * hres, FileAccess.COMPRESSION_ZSTD)
-		out["_holes_m"] = hres
-	# (and where a tunnel's mouth is cut: see VistaTunnels)
-	var th: PackedByteArray = r.get("_tunnel_holes", PackedByteArray())
-	if th.size() == m * m:
-		if out.has("_holes") and int(out["_holes_m"]) == m:
-			var merged: PackedByteArray = out["_holes"]
-			for q in m * m:
-				if th[q] != 0:
-					merged[q] = 255
-			out["_holes"] = merged
-		elif not out.has("_holes"):
-			out["_holes"] = th
-			out["_holes_m"] = m
+	var cut_gd := _holes_of(r, masks)
+	if int(cut_gd[1]) > 0:
+		out["_holes"] = cut_gd[0]
+		out["_holes_m"] = cut_gd[1]
 	var zones: Array = r.get("custom_zones", [])
 	var palm_share: float = r.get("palm_share", 0.0)
 	var tree_kinds: PackedStringArray = r.get("tree_kinds", PackedStringArray())

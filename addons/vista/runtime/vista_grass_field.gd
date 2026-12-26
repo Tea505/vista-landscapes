@@ -72,6 +72,7 @@ func setup(p_parent: Node3D, p_material: Material, p_layers: Array, p_src: Dicti
 	layers = p_layers
 	src = p_src
 	_last_want = Vector2(INF, INF)
+	_specs = PackedFloat64Array()
 
 
 ## The land changed: every patch is worked out again. What stands stays drawn until its
@@ -101,6 +102,7 @@ func _restale(c: Dictionary) -> void:
 
 func clear() -> void:
 	core_left = 0
+	_tracker_fresh = true
 	_apply_keys = []
 	_apply_set = {}
 	_leave_keys = []
@@ -125,9 +127,15 @@ func update(center: Vector2, flush: bool = false) -> void:
 	if _want_li < 0 and _apply_keys.is_empty() and _leave_keys.is_empty() and _last_want.distance_to(center) > 0.75:
 		_want_all = flush or _last_want.x == INF
 		_last_want = center
-		_want_c = center
-		_want_li = 0
-		_want_set = {}
+		var tr := _tracker_get()
+		if tr != null:
+			# (the native library keeps the last answer and reports what changed)
+			_want_native(tr, center, _want_all or flush)
+		else:
+			_tracker_fresh = true
+			_want_c = center
+			_want_li = 0
+			_want_set = {}
 	# Following the camera is done in slices of time, not of work: each step below stops
 	# when its share of the frame is used up and carries on in the next frame, so no frame
 	# pays for a whole step at once. (Twice the share once the camera is more than a metre
@@ -193,7 +201,90 @@ var _want_set := {}
 var _want_all := false
 
 
+# The native library's VistaPatchTracker (version 6), which remembers which patches were
+# in reach at the last step and says which have come, changed ring or gone since. Without
+# it the search below goes through every patch in reach at every step.
+var _tracker: Object = null
+var _tracker_looked := 0
+var _tracker_fresh := true
+var _specs := PackedFloat64Array()
+
+
+## False to have the field search for the patches in reach itself even where the native
+## library's tracker is there (for comparing the two).
+var use_tracker := true
+
+
+func _tracker_get() -> Object:
+	if not VistaFast.enabled or not use_tracker:
+		return null
+	if _tracker == null:
+		var now := Time.get_ticks_msec()
+		if now < _tracker_looked:
+			return null
+		_tracker_looked = now + 2000
+		_tracker = VistaFast.new_patch_tracker()
+		_tracker_fresh = true
+	return _tracker
+
+
+func _key_of(li: int, cx: int, cz: int) -> String:
+	var ck := Vector3i(li, cx, cz)
+	var key: String = _key_cache.get(ck, "")
+	if key == "":
+		key = "%d|%d|%d" % [li, cx, cz]
+		_key_cache[ck] = key
+	return key
+
+
+## What _want_gather and _want_apply do, with the tracker: only the patches that have
+## come into reach, changed ring or left are gone through. (A layer whose grass throws a
+## shadow near the camera is reported whole at every step, as its patches switch their
+## shadows on and off with the camera's distance.)
+func _want_native(tr: Object, c: Vector2, all_now: bool) -> void:
+	if _specs.is_empty():
+		for li in layers.size():
+			var L: Dictionary = layers[li]
+			var shadowy := false
+			for P in L.parts:
+				shadowy = shadowy or float(P.get("shadow_within", 0.0)) > 0.0
+			for pi in (L.parts as Array).size():
+				var band: Vector2 = L.parts[pi].band
+				_specs.append_array([li, pi, float(L.size), float(L.step), band.x, band.y, 1.0 if shadowy else 0.0])
+	var fresh := _tracker_fresh
+	if fresh:
+		tr.reset()
+	_tracker_fresh = false
+	var hf: float = src.size * 0.5 + float(src.get("reach", 0.0)) + 4.0
+	var res: Dictionary = tr.step(_specs, c, hf, MARGIN)
+	var changed: PackedInt32Array = res.changed
+	var wanted := {}
+	for q in range(0, changed.size(), 4):
+		var mask := changed[q + 3] & 0xFFFFFFFF
+		var arr := []
+		var pi := 0
+		while mask != 0:
+			if mask & 1:
+				arr.append(pi)
+			mask >>= 1
+			pi += 1
+		wanted[_key_of(changed[q], changed[q + 1], changed[q + 2])] = arr
+	_want_apply(wanted, false)
+	if not fresh:
+		# (the first step after a fresh start goes through everything on show, as the
+		# search below does; after that, only what the tracker says has left)
+		var left: PackedInt32Array = res.left
+		var gone := []
+		for q in range(0, left.size(), 3):
+			gone.append(_key_of(left[q], left[q + 1], left[q + 2]))
+		_leave_keys = gone
+	if all_now:
+		_leave_some(INF)
+		_apply_some(INF)
+
+
 func _want(c: Vector2) -> void:
+	_tracker_fresh = true
 	var wanted := {}
 	_want_gather(c, wanted, 0, layers.size())
 	_want_apply(wanted)

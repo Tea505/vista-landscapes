@@ -7,13 +7,20 @@
 // the GDScript versions run instead.
 #pragma once
 
+#include <godot_cpp/variant/packed_color_array.hpp>
+#include <godot_cpp/variant/packed_vector3_array.hpp>
+#include <godot_cpp/variant/packed_vector2_array.hpp>
+#include <godot_cpp/classes/fast_noise_lite.hpp>
 #include <godot_cpp/classes/ref_counted.hpp>
 #include <godot_cpp/variant/packed_byte_array.hpp>
 #include <godot_cpp/variant/packed_float32_array.hpp>
 #include <godot_cpp/variant/packed_float64_array.hpp>
+#include <godot_cpp/variant/packed_int32_array.hpp>
 #include <godot_cpp/variant/packed_vector2_array.hpp>
 #include <godot_cpp/variant/packed_vector3_array.hpp>
 #include <godot_cpp/variant/variant.hpp>
+#include <godot_cpp/variant/callable.hpp>
+#include <godot_cpp/variant/packed_byte_array.hpp>
 #include <godot_cpp/variant/vector3.hpp>
 #include <godot_cpp/variant/array.hpp>
 #include <godot_cpp/variant/dictionary.hpp>
@@ -48,12 +55,54 @@ public:
 	PackedVector3Array normals_at(const PackedFloat32Array &p_h, int p_n, double p_size, const PackedVector2Array &p_points) const;
 	// VistaHeightfield.raycast: where a ray first meets the ground (a Vector3), or nil.
 	Variant raycast(const PackedFloat32Array &p_h, int p_n, double p_size, const Vector3 &p_from, const Vector3 &p_dir, double p_max_dist) const;
+	// VistaScatter.compute (version 5): what stands on the land. holes: the cut-away ground
+	// (holes_m a side, or empty); pick and variant_of: VistaTrees' (a tree's species stays
+	// in GDScript); shapes: VistaTrees.SHAPES.
+	Dictionary scatter(const Dictionary &p_recipe, const PackedFloat32Array &p_h, int p_n, const Dictionary &p_masks, double p_chunk,
+			const PackedByteArray &p_holes, int p_holes_m, const Callable &p_pick, const Callable &p_variant_of, int p_shapes) const;
+	// VistaEdge.outskirts (version 5): what stands past the map's edge. edge:
+	// VistaEdge.native_data; opts: seams, far_cover, thicket, tree_line, frame, ring_quads;
+	// placed: what scatter gave.
+	Dictionary outskirts(const Dictionary &p_edge, const Dictionary &p_opts, const Dictionary &p_placed, const PackedFloat32Array &p_h, double p_water_level, double p_chunk) const;
+	// The row passes of VistaMasks.compute before the weights (version 6): the basics of
+	// each cell, how wooded it wants to be, and its zone. Safe from several threads.
+	Array mask_basics(const Dictionary &p_p, int p_j0, int p_j1) const;
+	Array mask_scores(const Dictionary &p_p, int p_j0, int p_j1, int p_i0, int p_i1) const;
+	Array mask_zones(const Dictionary &p_p, int p_j0, int p_j1, int p_i0, int p_i1) const;
+	// The row passes of VistaHeightfield.generate_base (version 6): the landform before
+	// erosion and the fine detail after it; add_to adds one grid to another.
+	Array land_rows(const Dictionary &p_p, int p_j0, int p_j1) const;
+	Array fine_rows(const Dictionary &p_p, int p_j0, int p_j1) const;
+	PackedFloat32Array add_to(const PackedFloat32Array &p_a, const PackedFloat32Array &p_b) const;
+	// The passes of VistaHeightfield.carve_rivers over the height grid (version 6). Each
+	// gives back the cells it changed and their new values.
+	Dictionary river_cut(const Dictionary &p_p) const;
+	Array river_soften(const PackedFloat32Array &p_h, int p_n, const PackedFloat32Array &p_near_d, const PackedFloat32Array &p_near_e) const;
+	Array river_banks(const PackedFloat32Array &p_h, int p_n, const PackedFloat32Array &p_near_d, const PackedFloat32Array &p_near_y,
+			const PackedFloat32Array &p_near_w, const PackedFloat32Array &p_near_e, double p_water_level) const;
 	// VistaMasks.compute's last and heaviest loop (the ground layers' weights, the edge
 	// masks and the grass cover) for rows j0..j1 and columns i0..i1; P holds what it reads.
 	// Returns [splat0, splat1, edges, grass]. Safe to call from several threads at once.
 	Array weigh(const Dictionary &p_p, int p_j0, int p_j1, int p_i0, int p_i1) const;
+	// One dab of an editor brush (version 7): VistaHeightfield.brush for every mode but
+	// the erosion one. The grids are not changed here; the cells under the brush come
+	// back as [their indices, their new sculpt values, their new heights].
+	Array brush(const PackedFloat32Array &p_delta, const PackedFloat32Array &p_h, int p_n, double p_size, int p_mode,
+			const Vector2 &p_center, double p_radius, double p_rate, double p_flatten_to, double p_terrace_step,
+			int p_fall, bool p_square, const Ref<FastNoiseLite> &p_noise, const Ref<FastNoiseLite> &p_ridge) const;
+	// VistaMasks.overview (version 7): the small top-down map, as RGB bytes.
+	PackedByteArray overview(const Dictionary &p_mk, const PackedColorArray &p_colors, double p_size, double p_wl, int p_res,
+			double p_river_half, double p_road_half) const;
+	// VistaTrees.thin_cards (version 7): a leaf mesh with only `keep` of its cards, each
+	// grown to keep the cover. uvs may be empty. Returns [vertices, indices].
+	Array thin_cards(const PackedVector3Array &p_v, const PackedInt32Array &p_ix, const PackedVector2Array &p_uvs, double p_keep) const;
+
+	// Every value of a grid divided by one number (version 7): the heights in the units
+	// of the collision shape.
+	PackedFloat32Array divided(const PackedFloat32Array &p_a, double p_by) const;
+
 	// Which version of these kernels this is (the GDScript side checks it).
-	int version() const { return 4; }
+	int version() const { return 7; }
 };
 
 } // namespace godot

@@ -278,8 +278,15 @@ static func _reblur(src: PackedFloat32Array, src_before: PackedFloat32Array, bef
 ## function adds, the names beginning with "_"). Then each pass is run again only for the
 ## rows whose inputs differ from last time, and the rest is taken over: an edit that
 ## touches one part of the map does not pay for the whole of it. The outcome is the same.
+## For tests: with keep_inputs on, the last call's inputs are kept (copies) in last_inputs.
+static var keep_inputs := false
+static var last_inputs := []
+
+
 static func compute(r: Dictionary, h: PackedFloat32Array, n: int, river_dist: PackedFloat32Array,
 		path_dist: PackedFloat32Array, progress: Callable = Callable()) -> Dictionary:
+	if keep_inputs:
+		last_inputs = [r.duplicate(true), h.duplicate(), n, river_dist.duplicate(), path_dist.duplicate()]
 	var size: float = r.map_size
 	var m := mask_res(n)
 	var step := (n - 1) / (m - 1)
@@ -312,8 +319,20 @@ static func compute(r: Dictionary, h: PackedFloat32Array, n: int, river_dist: Pa
 	var win := [0, m]
 	var span := [m, 0]
 
+	# (the row passes run in C++ where version 6 of the native library is loaded: the same
+	# maps, to the last bit)
+	var nat6 := VistaFast.native6()
+	var basics_p := {}
+	if nat6:
+		basics_p = {"h": h, "n": n, "m": m, "step": step, "spn": spn, "wl": wl, "has_water": has_water, "river_dist": river_dist,
+			"path_dist": path_dist, "road_src": road_src, "feat_src": feat_src, "pond_src": pond_src, "road_half": road_half,
+			"path_half0": path_half0}
 	# --- per-cell basics (rows shared out between the processor's cores, as below)
 	var basics := func(j0: int, j1: int) -> Array:
+		if nat6:
+			var made: Array = nat6.mask_basics(basics_p, j0, j1)
+			if made.size() == 9:
+				return made
 		var c := (j1 - j0) * m
 		var hm := PackedFloat32Array(); hm.resize(c)
 		var slope := PackedFloat32Array(); slope.resize(c)
@@ -435,8 +454,13 @@ static func compute(r: Dictionary, h: PackedFloat32Array, n: int, river_dist: Pa
 	var cliff_spread: float = maxf(float(r.cliff_spread), 0.5)
 	var path_half: float = float(r.path_width) * 0.5
 
+	var scores_p := {}
+	if nat6:
+		scores_p = {"slope": slope, "rd": rd, "under": under, "mn": mn, "m": m, "size": size, "cell": cell, "ox": ox, "oz": oz}
 	# forest threshold chosen so the requested share of land becomes woodland
 	var scoring := func(j0: int, j1: int) -> Array:
+		if nat6:
+			return nat6.mask_scores(scores_p, j0, j1, win[0], win[1])
 		var fscore := PackedFloat32Array(); fscore.resize((j1 - j0) * (win[1] - win[0]))
 		var land_scores := PackedFloat32Array()
 		for j in range(j0, j1):
@@ -476,7 +500,16 @@ static func compute(r: Dictionary, h: PackedFloat32Array, n: int, river_dist: Pa
 		# ground where it was, so only the part of the map that was edited changes)
 		f_thresh = snappedf(f_thresh, 0.004)
 
+	var zones_p := {}
+	if nat6:
+		zones_p = {"hm": hm, "slope": slope, "rd": rd, "water_d": water_d, "under": under, "steep": steep, "cliff_d": cliff_d,
+			"cliff_src": cliff_src, "fscore": fscore, "paint": paint, "mn": mn, "pn": pn, "m": m, "size": size, "cell": cell,
+			"ox": ox, "oz": oz, "moist_bias": moist_bias, "river_half": river_half, "any_water": any_water, "shore_w": shore_w,
+			"river_dry": river_dry, "cliff_spread": cliff_spread, "desert": desert, "coastal": coastal, "has_water": has_water,
+			"wl": wl, "tree_line": tree_line, "snow_line": snow_line, "rock_slope": rock_slope, "f_thresh": f_thresh}
 	var zoning := func(j0: int, j1: int) -> Array:
+		if nat6:
+			return nat6.mask_zones(zones_p, j0, j1, win[0], win[1])
 		var c: int = (j1 - j0) * (win[1] - win[0])
 		var zone := PackedByteArray(); zone.resize(c)
 		var wood := PackedFloat32Array(); wood.resize(c)
@@ -818,6 +851,11 @@ static func overview(mk: Dictionary, size: float, wl: float, res: int, river_hal
 	var pd: PackedFloat32Array = mk.path_dist
 	var road: PackedFloat32Array = mk.get("road_dist", PackedFloat32Array())
 	var cell: float = mk.cell
+	var nat := VistaFast.native7()
+	if nat != null:
+		var made: PackedByteArray = nat.call("overview", mk, PackedColorArray(LAYER_COLORS), size, wl, res, river_half, road_half)
+		if made.size() == res * res * 3:
+			return made
 	var out := PackedByteArray()
 	out.resize(res * res * 3)
 	var f := float(m - 1) / float(res - 1)

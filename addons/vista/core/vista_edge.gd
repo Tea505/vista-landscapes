@@ -541,6 +541,12 @@ func outskirts(sct: Dictionary, h: PackedFloat32Array, water_level: float, chunk
 	var out := {}
 	if reach <= 0.0:
 		return out
+	# (in C++ where version 5 of the native library is loaded: the same things in the same
+	# places, with the far country's and the thicket's)
+	var nat := VistaFast.native5()
+	if nat:
+		return nat.outskirts(native_data(), {"seams": seams, "far_cover": far_cover, "thicket": thicket, "tree_line": tree_line,
+			"frame": frame, "ring_quads": ring_quads}, sct, h, water_level, chunk)
 	var hf := size * 0.5
 	var lim := reach * 1.3
 	var has_water := water_level > -999.0

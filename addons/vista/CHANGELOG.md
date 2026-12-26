@@ -32,3 +32,36 @@ builds from before version 0. They say in what order things were made, nothing m
   one), and `raycast` runs in C++ (about 15 times quicker). `tests/native.gd` checks each
   against the GDScript to the last bit. The Windows library is built but not yet run on
   Windows.
+- **2026-12-26** What stands on the land and past its edge is placed in C++ (version 5 of
+  the native library): trees, shrubs, rocks, reeds, deadwood, boulders, rock formations
+  and the plant layers of your own zones, and beyond the edge the mirrored cover, the far
+  country's woods and the thicket. The same things in the same places to the last bit
+  (`tests/native.gd`, six landscapes; `tests/same.gd` prints the numbers it did before).
+  That stage of building a 512 m map took about 600 ms and takes about 60; the whole
+  build 4.1 s instead of 5.2 s on two slow cores. Which plants take which mesh now uses
+  the engine's own sine, as the other kernels do. The Windows library is built but not
+  yet run on Windows.
+- **2026-12-26** Version 6 of the native library: the land, its rivers and its ground maps
+  are made in C++, and a new C++ class keeps track of the patches of grass in reach.
+  - The land before erosion and the fine detail after it, the cut of each river with the
+    softening of its sides and the raising of its banks, and the ground maps' first three
+    passes (each cell's height, slope and distances; how wooded it wants to be; its
+    zone). The same land, rivers and maps to the last bit on nine landscapes
+    (`tests/native.gd`). On two slow cores a 512 m map builds in about 3.0 s (4.1 s
+    before, 5.2 s before version 5): the land takes 0.15 s where it took 0.34, the rivers
+    0.02 s where they took 0.25 to 0.5, the ground maps 0.25 s where they took 0.7.
+  - `VistaPatchTracker` remembers which patches were in reach at the last step and
+    reports only those that came, changed ring or left (about 50 a step at a walk, of
+    about 850 in reach). Following the camera takes 0.55 ms a frame where it took 0.8,
+    and its slowest frames 2 ms where they took 3. A field that asks the tracker and one
+    that searches itself show the same patches at every step of a walk with leaps
+    (`tests/native.gd`).
+  The Windows library is built but not yet run on Windows.
+- **2026-12-26** Version 7 of the native library: a dab of every editor brush but the
+  erosion one (about 11 times quicker with the writing back), the overview map (about 25
+  times), the thinning of the trees' leaves for the middle distance (about 20 times) and
+  the heights for the collision shape. The same numbers to the last bit
+  (`tests/native.gd`: 480 dabs in every mode, falloff and tip, nine overview maps, 162
+  leaf meshes). Not moved: the tree builder and its painted bark and leaves stay in
+  GDScript (about 3,100 lines for a cost paid once per kind of tree, then read from the
+  cache), and no exact speed-up of the patch kernel could be measured.

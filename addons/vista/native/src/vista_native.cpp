@@ -16,10 +16,20 @@
 #include <godot_cpp/variant/color.hpp>
 #include <godot_cpp/variant/vector2.hpp>
 #include <godot_cpp/variant/vector4.hpp>
+#include <godot_cpp/variant/basis.hpp>
+#include <godot_cpp/variant/callable.hpp>
+#include <godot_cpp/variant/packed_string_array.hpp>
+#include <godot_cpp/variant/packed_int32_array.hpp>
+#include <godot_cpp/variant/packed_vector2_array.hpp>
+#include <godot_cpp/variant/quaternion.hpp>
+#include <godot_cpp/variant/transform3d.hpp>
+#include <godot_cpp/variant/vector2i.hpp>
+#include <godot_cpp/godot.hpp>
 
 #include <cmath>
 #include <cstdint>
 #include <vector>
+#include <unordered_map>
 #include <cstring>
 
 using namespace godot;
@@ -41,7 +51,22 @@ void VistaNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("heights_at", "h", "n", "size", "points"), &VistaNative::heights_at);
 	ClassDB::bind_method(D_METHOD("normals_at", "h", "n", "size", "points"), &VistaNative::normals_at);
 	ClassDB::bind_method(D_METHOD("raycast", "h", "n", "size", "from", "dir", "max_dist"), &VistaNative::raycast);
+	ClassDB::bind_method(D_METHOD("scatter", "recipe", "h", "n", "masks", "chunk", "holes", "holes_m", "pick", "variant_of", "shapes"), &VistaNative::scatter);
+	ClassDB::bind_method(D_METHOD("outskirts", "edge", "opts", "placed", "h", "water_level", "chunk"), &VistaNative::outskirts);
+	ClassDB::bind_method(D_METHOD("mask_basics", "p", "j0", "j1"), &VistaNative::mask_basics);
+	ClassDB::bind_method(D_METHOD("mask_scores", "p", "j0", "j1", "i0", "i1"), &VistaNative::mask_scores);
+	ClassDB::bind_method(D_METHOD("mask_zones", "p", "j0", "j1", "i0", "i1"), &VistaNative::mask_zones);
+	ClassDB::bind_method(D_METHOD("land_rows", "p", "j0", "j1"), &VistaNative::land_rows);
+	ClassDB::bind_method(D_METHOD("fine_rows", "p", "j0", "j1"), &VistaNative::fine_rows);
+	ClassDB::bind_method(D_METHOD("add_to", "a", "b"), &VistaNative::add_to);
+	ClassDB::bind_method(D_METHOD("river_cut", "p"), &VistaNative::river_cut);
+	ClassDB::bind_method(D_METHOD("river_soften", "h", "n", "near_d", "near_e"), &VistaNative::river_soften);
+	ClassDB::bind_method(D_METHOD("river_banks", "h", "n", "near_d", "near_y", "near_w", "near_e", "water_level"), &VistaNative::river_banks);
 	ClassDB::bind_method(D_METHOD("weigh", "p", "j0", "j1", "i0", "i1"), &VistaNative::weigh);
+	ClassDB::bind_method(D_METHOD("brush", "delta", "h", "n", "size", "mode", "center", "radius", "rate", "flatten_to", "terrace_step", "fall", "square", "noise", "ridge"), &VistaNative::brush);
+	ClassDB::bind_method(D_METHOD("overview", "mk", "colors", "size", "wl", "res", "river_half", "road_half"), &VistaNative::overview);
+	ClassDB::bind_method(D_METHOD("thin_cards", "v", "ix", "uvs", "keep"), &VistaNative::thin_cards);
+	ClassDB::bind_method(D_METHOD("divided", "a", "by"), &VistaNative::divided);
 	ClassDB::bind_method(D_METHOD("version"), &VistaNative::version);
 }
 
@@ -1000,7 +1025,7 @@ PackedFloat32Array VistaNative::share(const PackedFloat32Array &p_buf, int which
 	std::vector<float> keep;
 	keep.reserve(size_t(total / (count > 0 ? count : 1)) + 16);
 	for (int64_t k = 0; k + 15 < total; k += 16) {
-		const double v = std::sin(double(b[k + 3]) * 12.9898 + double(b[k + 11]) * 78.233) * 43758.5453;
+		const double v = UtilityFunctions::sin(double(b[k + 3]) * 12.9898 + double(b[k + 11]) * 78.233) * 43758.5453;
 		int pick = int((v - std::floor(v)) * double(count));
 		if (pick > count - 1) {
 			pick = count - 1;
@@ -1319,4 +1344,2458 @@ Array VistaNative::weigh(const Dictionary &P, int j0, int j1, int i0, int i1) co
 	res.append(edges_a);
 	res.append(grass_a);
 	return res;
+}
+
+// ------------------------------------------------------------------ what stands on the land
+// VistaScatter.compute, line for line: trees, shrubs, rocks, reeds, logs, rock faces,
+// deadwood, boulders, rock formations and the plant layers of custom zones.
+//
+// The random numbers are the engine's own RandomNumberGenerator, drawn in the same order
+// as the GDScript draws them. A rotation about an axis, a quaternion between two
+// directions and a basis from a quaternion are made by the engine's own constructors (the
+// ones GDScript calls), so their sines and cosines are the engine's on every platform.
+// Which species a tree is stays in GDScript (VistaTrees.pick and variant_of, called back
+// for each tree that is placed): it reads tables kept there.
+namespace {
+
+struct EngineMath {
+	GDExtensionPtrConstructor basis_axis_angle = nullptr;
+	GDExtensionPtrConstructor basis_from_quat = nullptr;
+	GDExtensionPtrConstructor quat_arc = nullptr;
+	void ready() {
+		if (basis_axis_angle == nullptr) {
+			basis_axis_angle = ::godot::gdextension_interface::variant_get_ptr_constructor(GDEXTENSION_VARIANT_TYPE_BASIS, 3);
+			basis_from_quat = ::godot::gdextension_interface::variant_get_ptr_constructor(GDEXTENSION_VARIANT_TYPE_BASIS, 2);
+			quat_arc = ::godot::gdextension_interface::variant_get_ptr_constructor(GDEXTENSION_VARIANT_TYPE_QUATERNION, 4);
+		}
+	}
+};
+EngineMath g_em;
+
+// Basis(axis, angle)
+inline Basis e_rot(const Vector3 &axis, double angle) {
+	Basis b;
+	const GDExtensionConstTypePtr args[2] = { &axis, &angle };
+	g_em.basis_axis_angle(&b, args);
+	return b;
+}
+
+// Basis(Quaternion(from, to))
+inline Basis e_arc(const Vector3 &from, const Vector3 &to) {
+	Quaternion q;
+	const GDExtensionConstTypePtr qa[2] = { &from, &to };
+	g_em.quat_arc(&q, qa);
+	Basis b;
+	const GDExtensionConstTypePtr ba[1] = { &q };
+	g_em.basis_from_quat(&b, ba);
+	return b;
+}
+
+inline Vector3 v3(double x, double y, double z) {
+	return Vector3(real_t(x), real_t(y), real_t(z));
+}
+
+// Godot's roundi: int(round(x)), halves away from zero.
+inline int g_roundi(double x) {
+	return int(std::round(x));
+}
+
+struct ScKind {
+	String name;
+	std::vector<Vector2i> keys;
+	std::unordered_map<int64_t, size_t> at;
+	std::vector<std::vector<float>> bufs;
+};
+
+struct ScOut {
+	std::vector<ScKind> kinds;
+	const uint8_t *holes = nullptr;
+	int holes_m = 0;
+	double chunk = 128.0;
+	double size = 0.0;
+
+	int kind(const String &name) {
+		for (size_t i = 0; i < kinds.size(); i++) {
+			if (kinds[i].name == name) {
+				return int(i);
+			}
+		}
+		ScKind k;
+		k.name = name;
+		kinds.push_back(k);
+		return int(kinds.size()) - 1;
+	}
+
+	// VistaScatter._push
+	void push(int kind_i, const Transform3D &xf, const Color &custom) {
+		const Vector3 o = xf.origin;
+		if (holes != nullptr) {
+			const int hm = holes_m;
+			const int hi = g_clampi(g_roundi((double(o.x) + size * 0.5) / size * double(hm - 1)), 0, hm - 1);
+			const int hj = g_clampi(g_roundi((double(o.z) + size * 0.5) / size * double(hm - 1)), 0, hm - 1);
+			for (int dj = -1; dj < 2; dj++) {
+				for (int di = -1; di < 2; di++) {
+					if (holes[g_clampi(hj + dj, 0, hm - 1) * hm + g_clampi(hi + di, 0, hm - 1)] != 0) {
+						return;
+					}
+				}
+			}
+		}
+		const Vector2i key(int((double(o.x) + size * 0.5) / chunk), int((double(o.z) + size * 0.5) / chunk));
+		ScKind &K = kinds[size_t(kind_i)];
+		const int64_t id = (int64_t(key.x) << 32) ^ int64_t(uint32_t(key.y));
+		size_t slot;
+		auto found = K.at.find(id);
+		if (found == K.at.end()) {
+			slot = K.keys.size();
+			K.at[id] = slot;
+			K.keys.push_back(key);
+			K.bufs.emplace_back();
+		} else {
+			slot = found->second;
+		}
+		const Basis &b = xf.basis;
+		const float row[16] = { b.rows[0][0], b.rows[0][1], b.rows[0][2], o.x, b.rows[1][0], b.rows[1][1], b.rows[1][2], o.y,
+			b.rows[2][0], b.rows[2][1], b.rows[2][2], o.z, custom.r, custom.g, custom.b, custom.a };
+		K.bufs[slot].insert(K.bufs[slot].end(), row, row + 16);
+	}
+};
+
+// VistaScatter._normal
+inline Vector3 sc_normal(const float *h, int n, double size, double x, double z) {
+	const double e = size / double(n - 1);
+	const double hl = hf_sample(h, n, size, x - e, z);
+	const double hr = hf_sample(h, n, size, x + e, z);
+	const double hd = hf_sample(h, n, size, x, z - e);
+	const double hu = hf_sample(h, n, size, x, z + e);
+	return v3(hl - hr, 2.0 * e, hd - hu).normalized();
+}
+
+// VistaScatter.pack_slope
+inline double sc_pack_slope(const Vector3 &nrm) {
+	const double ny = g_maxf(nrm.y, 0.2);
+	const double gx = g_clampf(-double(nrm.x) / ny, -1.0, 1.0);
+	const double gz = g_clampf(-double(nrm.z) / ny, -1.0, 1.0);
+	return 2.0 + double(g_clampi(g_roundi(gx * 15.5 + 15.5), 0, 31) * 32 + g_clampi(g_roundi(gz * 15.5 + 15.5), 0, 31));
+}
+
+const double SC_TAU = 6.2831853071795864769252867666;
+
+} // namespace
+
+Dictionary VistaNative::scatter(const Dictionary &r, const PackedFloat32Array &p_h, int n, const Dictionary &masks, double chunk,
+		const PackedByteArray &p_holes, int holes_m, const Callable &pick, const Callable &variant_of, int shapes) const {
+	g_em.ready();
+	const double size = r["map_size"];
+	const int m = masks["m"];
+	const double cell = masks["cell"];
+	const PackedByteArray zone_a = masks["zone"];
+	const PackedFloat32Array dens_a = masks["density"];
+	const PackedFloat32Array slope_a = masks["slope"];
+	const PackedFloat32Array wet_a = masks["wet"];
+	const PackedFloat32Array foot_a = masks["foot"];
+	const PackedByteArray under_a = masks["under"];
+	const PackedFloat32Array rd_a = masks["river_dist"];
+	const PackedFloat32Array pd_a = masks["path_dist"];
+	const uint8_t *zone = zone_a.ptr();
+	const float *dens = dens_a.ptr();
+	const float *slope = slope_a.ptr();
+	const float *wet = wet_a.ptr();
+	const float *foot = foot_a.ptr();
+	const uint8_t *under = under_a.ptr();
+	const float *rd = rd_a.ptr();
+	const float *pd = pd_a.ptr();
+	const float *h = p_h.ptr();
+	const double wl = r["water_level"];
+	const bool has_water = wl > -999.0;
+	const double river_half = double(r["river_width"]) * 0.5;
+	const double path_half = double(r["path_width"]) * 0.5;
+	const double conifer_share = r["conifer_share"];
+	const double tree_line = r["tree_line"];
+	const String preset = r["preset"];
+	const int64_t seed = r["seed"];
+	const bool river_dry = bool(r["river_dry"]);
+
+	ScOut O;
+	O.size = size;
+	O.chunk = chunk;
+	static const char *KINDS[] = { "conifer", "broadleaf", "shrub", "rock", "talus", "reed", "log", "cliff",
+		"stump", "snag", "branch", "driftwood", "boulder", "arch", "shelter", "tor", "cave" };
+	for (const char *kd : KINDS) {
+		O.kind(String(kd));
+	}
+	const int K_SHRUB = 2, K_ROCK = 3, K_TALUS = 4, K_REED = 5, K_LOG = 6, K_CLIFF = 7, K_STUMP = 8, K_SNAG = 9, K_BRANCH = 10,
+			K_DRIFT = 11, K_BOULDER = 12;
+	if (holes_m > 1 && p_holes.size() == int64_t(holes_m) * holes_m) {
+		O.holes = p_holes.ptr();
+		O.holes_m = holes_m;
+	}
+	const Array zones = r.get("custom_zones", Array());
+	const int zone_count = int(zones.size());
+	const double palm_share = r.get("palm_share", 0.0);
+	const PackedStringArray tree_kinds = r.get("tree_kinds", PackedStringArray());
+	const PackedFloat32Array fdist_a = masks.get("feature_dist", PackedFloat32Array());
+	const float *fdist = fdist_a.ptr();
+	const bool has_fd = fdist_a.size() == int64_t(m) * m;
+	Array trees_pos;
+	Ref<RandomNumberGenerator> rng;
+	rng.instantiate();
+	const Vector3 UP(0, 1, 0);
+	const String PALM("palm");
+
+	const int64_t mm = int64_t(m) * m;
+	if (n < 2 || p_h.size() < int64_t(n) * n || zone_a.size() < mm || dens_a.size() < mm || slope_a.size() < mm || wet_a.size() < mm ||
+			foot_a.size() < mm || under_a.size() < mm || rd_a.size() < mm || pd_a.size() < mm) {
+		return Dictionary();
+	}
+
+	auto cellof = [&](double x, double z) -> int {
+		const int i = g_clampi(int(std::round((x + size * 0.5) / cell)), 0, m - 1);
+		const int j = g_clampi(int(std::round((z + size * 0.5) / cell)), 0, m - 1);
+		return j * m + i;
+	};
+	auto zone_get = [&](int zid, const char *what, double fallback) -> double {
+		const Dictionary zd = zones[zid - 8];
+		return double(zd.get(String(what), fallback));
+	};
+
+	// ---------------- trees
+	rng->set_seed(uint64_t(seed * 13 + 1));
+	const double td = r["tree_density"];
+	if (td > 0.0) {
+		const double sp = 4.6;
+		const int cnt = int(size / sp);
+		const String DWARF_PINE("dwarf pine");
+		const String LARCH("larch");
+		const bool desert_mesa = preset == String("desert_mesa");
+		const bool frostspire = preset == String("frostspire");
+		for (int gj = 0; gj < cnt; gj++) {
+			for (int gi = 0; gi < cnt; gi++) {
+				const double x = -size * 0.5 + (double(gi) + rng->randf()) * sp;
+				const double z = -size * 0.5 + (double(gj) + rng->randf()) * sp;
+				const double roll = rng->randf();
+				const int k = cellof(x, z);
+				const int zid = zone[k];
+				const double de = dens[k];
+				double p = UtilityFunctions::pow(de, 1.3) * 0.62;
+				if (zid == 0) {
+					p += 0.004;
+				} else if (zid == 2) {
+					p += desert_mesa ? 0.02 : 0.03;
+				} else if (zid == 5) {
+					p += 0.02;
+				} else if (zid == 6) {
+					p = p * 0.15 + 0.006;
+				} else if (zid == 4) {
+					p += 0.05 * palm_share;
+				} else if (zid >= 8 && zid - 8 < zone_count) {
+					p = zone_get(zid, "trees", 0.0) * 0.45;
+				}
+				if (frostspire) {
+					p = g_maxf(p, 0.035);
+				}
+				p *= td * (1.0 - g_smoothstep(28.0, 38.0, slope[k]));
+				if (under[k] == 1 || wet[k] > 0.6 || rd[k] < river_half + 2.5 || pd[k] < path_half + 1.2) {
+					p = 0.0;
+				}
+				if (has_fd && fdist[k] < 1.8) {
+					p = 0.0;
+				}
+				if (roll >= p) {
+					continue;
+				}
+				const double y = hf_sample(h, n, size, x, z);
+				double share = conifer_share;
+				if (y > tree_line - 40.0) {
+					share = g_lerp(share, 1.0, 0.7);
+				}
+				if (zid >= 8 && zid - 8 < zone_count) {
+					share = zone_get(zid, "conifer_share", share);
+				}
+				bool conifer = rng->randf() < share;
+				PackedStringArray chosen = tree_kinds;
+				if (zid >= 8 && zid - 8 < zone_count) {
+					const Dictionary zd = zones[zid - 8];
+					const Variant zk = zd.get(String("tree_kinds"), PackedStringArray());
+					if (zk.get_type() == Variant::PACKED_STRING_ARRAY) {
+						const PackedStringArray zka = zk;
+						if (!zka.is_empty()) {
+							chosen = zka;
+						}
+					}
+				}
+				bool palm = false;
+				const double palm_here = palm_share * (has_water ? (1.0 - g_smoothstep(wl + 8.0, wl + 30.0, y)) : 0.5);
+				if (palm_share > 0.0 && (zid == 4 || rng->randf() < palm_here) && (chosen.is_empty() || chosen.has(PALM))) {
+					palm = true;
+					conifer = false;
+				}
+				const bool near_water = (has_water && y < wl + 2.2) || rd[k] < river_half + 6.0;
+				String species;
+				if (palm) {
+					species = PALM;
+				} else {
+					species = pick.call(rng, conifer, preset, zid, y, tree_line, near_water, chosen);
+				}
+				double sc = g_lerp(0.58, 1.42, UtilityFunctions::pow(rng->randf(), 0.85)) * g_lerp(0.55, 1.0, g_smoothstep(0.15, 0.65, de));
+				if (zid == 6 && !(species == DWARF_PINE || species == LARCH)) {
+					sc *= 0.6;
+				}
+				// (GDScript works out a call's arguments before the value it is called on: the
+				// height's random number is drawn before the turn's)
+				const double tall = sc * rng->randf_range(0.8, 1.3);
+				const double turn = rng->randf() * SC_TAU;
+				const Basis b = e_rot(UP, turn).scaled(v3(sc, tall, sc));
+				const double tx = rng->randf_range(-1, 1);
+				const double tz = rng->randf_range(-1, 1);
+				const double lean = 0.008 + UtilityFunctions::pow(rng->randf(), 4.0) * 0.15;
+				const Basis tilt = e_rot(v3(tx, 0, tz).normalized(), lean);
+				const Transform3D xf(tilt * b, v3(x, y - 0.12, z));
+				const Array kv = variant_of.call(species, int64_t(rng->randi() % uint32_t(shapes)));
+				const double tint = rng->randf();
+				const Color custom(float(tint), float(sc_pack_slope(sc_normal(h, n, size, x, z))), float(double(kv[1])), float(sc));
+				O.push(O.kind(String(kv[0])), xf, custom);
+				trees_pos.push_back(v3(x, y, z));
+			}
+		}
+	}
+
+	// ---------------- shrubs
+	rng->set_seed(uint64_t(seed * 17 + 3));
+	const double sd = r["shrub_density"];
+	const int edge_look = r["forest_edge_look"];
+	if (sd > 0.0) {
+		const double sp = 3.2;
+		const int cnt = int(size / sp);
+		static const double FRINGE[3] = { 0.55, 0.12, 0.25 };
+		for (int gj = 0; gj < cnt; gj++) {
+			for (int gi = 0; gi < cnt; gi++) {
+				const double x = -size * 0.5 + (double(gi) + rng->randf()) * sp;
+				const double z = -size * 0.5 + (double(gj) + rng->randf()) * sp;
+				const double roll = rng->randf();
+				const int k = cellof(x, z);
+				const int zid = zone[k];
+				const double de = dens[k];
+				double p = 0.0;
+				const double fringe = g_smoothstep(0.05, 0.3, de) * (1.0 - g_smoothstep(0.35, 0.65, de));
+				p += fringe * FRINGE[g_clampi(edge_look, 0, 2)];
+				p += de * 0.05;
+				if (zid == 2) {
+					p += 0.3;
+				} else if (zid == 5) {
+					p += 0.08;
+				} else if (zid == 7) {
+					p += 0.02;
+				} else if (zid == 6) {
+					p += 0.04;
+				} else if (zid == 0) {
+					p += 0.01;
+				} else if (zid == 4) {
+					p += 0.01;
+				} else if (zid >= 8 && zid - 8 < zone_count) {
+					p += zone_get(zid, "shrubs", 0.0) * 0.3;
+				}
+				if (has_fd && fdist[k] < 1.2) {
+					p = 0.0;
+				}
+				p *= sd * (1.0 - g_smoothstep(30.0, 40.0, slope[k]));
+				if (under[k] == 1 || rd[k] < river_half + 1.0 || pd[k] < path_half + 0.4) {
+					p = 0.0;
+				}
+				if (roll >= p) {
+					continue;
+				}
+				const double y = hf_sample(h, n, size, x, z);
+				double sc = rng->randf_range(0.6, 1.3);
+				if (zid == 7 || zid == 6) {
+					sc *= 0.7;
+				}
+				// (as with the trees: the height's random number first, then the turn's)
+				const double tall = sc * rng->randf_range(0.8, 1.2);
+				const double turn = rng->randf() * SC_TAU;
+				const Transform3D xf(e_rot(UP, turn).scaled(v3(sc, tall, sc)), v3(x, y - 0.05, z));
+				const double c0 = rng->randf();
+				const double c2 = rng->randf();
+				O.push(K_SHRUB, xf, Color(float(c0), 1.0f, float(c2), float(sc)));
+			}
+		}
+	}
+
+	// ---------------- rocks and boulders
+	rng->set_seed(uint64_t(seed * 19 + 5));
+	const double rdn = r["rock_density"];
+	const int cliff_look = r["cliff_look"];
+	const int shore_look = r["shore_look"];
+	if (rdn > 0.0) {
+		double sp = 5.5;
+		int cnt = int(size / sp);
+		for (int gj = 0; gj < cnt; gj++) {
+			for (int gi = 0; gi < cnt; gi++) {
+				const double x = -size * 0.5 + (double(gi) + rng->randf()) * sp;
+				const double z = -size * 0.5 + (double(gj) + rng->randf()) * sp;
+				const double roll = rng->randf();
+				const int k = cellof(x, z);
+				const int zid = zone[k];
+				double p = 0.0;
+				switch (zid) {
+					case 3: p = 0.1; break;
+					case 6: p = 0.06; break;
+					case 7: p = 0.02; break;
+					case 0: p = 0.006; break;
+					case 1: p = 0.012; break;
+					case 2: p = 0.02; break;
+					case 4: p = 0.004; break;
+					default: break;
+				}
+				if (zid >= 8 && zid - 8 < zone_count) {
+					p = zone_get(zid, "rocks", 0.0) * 0.1;
+				}
+				if (has_fd && fdist[k] < 1.5) {
+					p = 0.0;
+				}
+				if (foot[k] > 0.0 && cliff_look == 1) {
+					p += double(foot[k]) * 0.35;
+				}
+				p *= rdn;
+				if (rd[k] < river_half || pd[k] < path_half + 0.5 || slope[k] > 48.0) {
+					p = 0.0;
+				}
+				if (roll >= p) {
+					continue;
+				}
+				const double y = hf_sample(h, n, size, x, z);
+				double big = 1.0;
+				if (foot[k] > 0.0 && cliff_look == 1) {
+					big = 1.8;
+				}
+				double sc = rng->randf_range(0.5, 1.6) * big;
+				if (rng->randf() < 0.08) {
+					sc *= 2.2;
+				}
+				const Vector3 nrm = sc_normal(h, n, size, x, z);
+				const Vector3 up = UP.lerp(nrm, real_t(0.7)).normalized();
+				Basis b = e_rot(UP, rng->randf() * SC_TAU);
+				const Basis align = e_arc(UP, up);
+				const double s0 = sc * rng->randf_range(0.8, 1.3);
+				const double s1 = sc * rng->randf_range(0.55, 0.95);
+				const double s2 = sc * rng->randf_range(0.8, 1.3);
+				b = (align * b).scaled(v3(s0, s1, s2));
+				const Transform3D xf(b, v3(x, y - sc * 0.22, z));
+				const double c0 = rng->randf();
+				const double c2 = rng->randf();
+				O.push(K_ROCK, xf, Color(float(c0), 0.0f, float(c2), float(sc)));
+			}
+		}
+
+		// talus and pebbles: small stones at cliff feet and pebbly shores
+		rng->set_seed(uint64_t(seed * 23 + 7));
+		sp = 2.0;
+		cnt = int(size / sp);
+		static const double TALUS[3] = { 0.55, 0.15, 0.06 };
+		for (int gj = 0; gj < cnt; gj++) {
+			for (int gi = 0; gi < cnt; gi++) {
+				const double x = -size * 0.5 + (double(gi) + rng->randf()) * sp;
+				const double z = -size * 0.5 + (double(gj) + rng->randf()) * sp;
+				const double roll = rng->randf();
+				const int k = cellof(x, z);
+				if (foot[k] <= 0.0 && wet[k] <= 0.0 && zone[k] != 3 && rd[k] > river_half + 1.5) {
+					continue;
+				}
+				double p = 0.0;
+				if (foot[k] > 0.0) {
+					p += double(foot[k]) * TALUS[g_clampi(cliff_look, 0, 2)];
+				}
+				if (has_water && shore_look == 1 && under[k] == 0 && wet[k] > 0.05) {
+					p += double(wet[k]) * 0.3;
+				}
+				if (zone[k] == 3) {
+					p += 0.04;
+				}
+				if (!river_dry && rd[k] < river_half + 1.5 && rd[k] > river_half * 0.5) {
+					p += 0.15;
+				}
+				p *= rdn;
+				if (pd[k] < path_half || roll >= p) {
+					continue;
+				}
+				const double y = hf_sample(h, n, size, x, z);
+				const double sc = rng->randf_range(0.12, 0.45);
+				const Vector3 nrm = sc_normal(h, n, size, x, z);
+				Basis b = e_arc(UP, nrm) * e_rot(UP, rng->randf() * SC_TAU);
+				const double s1 = sc * rng->randf_range(0.5, 0.9);
+				const double s2 = sc * rng->randf_range(0.8, 1.2);
+				b = b.scaled(v3(sc, s1, s2));
+				const Transform3D xf(b, v3(x, y - sc * 0.2, z));
+				const double c0 = rng->randf();
+				const double c2 = rng->randf();
+				O.push(K_TALUS, xf, Color(float(c0), 0.0f, float(c2), float(sc)));
+			}
+		}
+	}
+
+	// ---------------- reeds
+	rng->set_seed(uint64_t(seed * 29 + 11));
+	const bool reedy = shore_look == 2;
+	const PackedFloat32Array hm_a = masks["heights"];
+	const float *hm = hm_a.ptr();
+	if (sd > 0.0) {
+		const double sp = 1.5;
+		const int cnt = int(size / sp);
+		const PackedFloat32Array surf_a = masks["surf"];
+		const float *surf = surf_a.ptr();
+		for (int gj = 0; gj < cnt; gj++) {
+			for (int gi = 0; gi < cnt; gi++) {
+				const double x = -size * 0.5 + (double(gi) + rng->randf()) * sp;
+				const double z = -size * 0.5 + (double(gj) + rng->randf()) * sp;
+				const double roll = rng->randf();
+				const int k = cellof(x, z);
+				if (int64_t(k) >= mm) {
+					continue;
+				}
+				if (wet[k] <= 0.0 && zone[k] != 5 && rd[k] > river_half + 2.0) {
+					continue;
+				}
+				double p = 0.0;
+				if (under[k] == 1) {
+					const double depth = double(surf[k]) - double(hm[k]);
+					if (rd[k] < river_half * 0.75 && !river_dry) {
+						p = 0.0;
+					} else if (reedy && depth < 0.7) {
+						p += 0.55;
+					} else if (depth < 0.3) {
+						p += 0.05;
+					}
+				} else if (wet[k] > 0.5 && rd[k] > river_half + 0.5) {
+					p += reedy ? 0.35 : 0.04;
+				}
+				if (zone[k] == 5) {
+					p += 0.12;
+				}
+				if (!river_dry && rd[k] > river_half - 0.5 && rd[k] < river_half + 2.0) {
+					p += reedy ? 0.25 : 0.08;
+				}
+				p *= sd;
+				if (roll >= p) {
+					continue;
+				}
+				const double y = hf_sample(h, n, size, x, z);
+				const double sc = rng->randf_range(0.7, 1.3);
+				const Transform3D xf(e_rot(UP, rng->randf() * SC_TAU).scaled(v3(sc, sc, sc)), v3(x, y - 0.05, z));
+				const double c0 = rng->randf();
+				const double c2 = rng->randf();
+				O.push(K_REED, xf, Color(float(c0), 0.0f, float(c2), float(sc)));
+			}
+		}
+	}
+
+	// ---------------- fallen logs in the forest
+	rng->set_seed(uint64_t(seed * 31 + 13));
+	if (td > 0.0) {
+		const double sp = 15.0;
+		const int cnt = int(size / sp);
+		for (int gj = 0; gj < cnt; gj++) {
+			for (int gi = 0; gi < cnt; gi++) {
+				const double x = -size * 0.5 + (double(gi) + rng->randf()) * sp;
+				const double z = -size * 0.5 + (double(gj) + rng->randf()) * sp;
+				const double roll = rng->randf();
+				const int k = cellof(x, z);
+				if (dens[k] < 0.55 || slope[k] > 25.0 || roll > 0.22 * td || rd[k] < river_half + 3.5 || under[k] == 1) {
+					continue;
+				}
+				const double y = hf_sample(h, n, size, x, z);
+				const Vector3 nrm = sc_normal(h, n, size, x, z);
+				Basis b = e_arc(UP, nrm) * e_rot(UP, rng->randf() * SC_TAU);
+				const double sc = rng->randf_range(0.7, 1.3);
+				b = b.scaled(v3(sc, sc, sc));
+				const Transform3D xf(b, v3(x, y + 0.1 * sc, z));
+				const double c0 = rng->randf();
+				const double c2 = rng->randf();
+				O.push(K_LOG, xf, Color(float(c0), 0.0f, float(c2), float(sc)));
+			}
+		}
+	}
+
+	// ---------------- rock faces on cliffs
+	rng->set_seed(uint64_t(seed * 37 + 17));
+	const double cd = r.get("cliff_density", 1.0);
+	if (cd > 0.0) {
+		const double sp = 6.5;
+		const int cnt = int(size / sp);
+		for (int gj = 0; gj < cnt; gj++) {
+			for (int gi = 0; gi < cnt; gi++) {
+				const double x = -size * 0.5 + (double(gi) + rng->randf()) * sp;
+				const double z = -size * 0.5 + (double(gj) + rng->randf()) * sp;
+				const double roll = rng->randf();
+				const int k = cellof(x, z);
+				const double p = g_smoothstep(40.0, 58.0, slope[k]) * 0.5 * cd;
+				if (under[k] == 1 || rd[k] < river_half + 6.0 || pd[k] < path_half + 1.0 || roll >= p) {
+					continue;
+				}
+				const double y = hf_sample(h, n, size, x, z);
+				const Vector3 nrm = sc_normal(h, n, size, x, z);
+				const Vector3 up = (UP - nrm * nrm.y).normalized();
+				if (up.length() < 0.1) {
+					continue;
+				}
+				const Vector3 xa = up.cross(nrm).normalized();
+				const double sc = rng->randf_range(3.5, 8.0);
+				Basis b = Basis(xa, up, nrm) * e_rot(Vector3(0, 0, 1), rng->randf_range(-0.25, 0.25));
+				const double s0 = sc * rng->randf_range(0.8, 1.3);
+				const double s1 = sc * rng->randf_range(0.7, 1.1);
+				b = b * Basis::from_scale(v3(s0, s1, sc * 0.5));
+				const Vector3 org = v3(x, y, z) - nrm * real_t(sc) * real_t(0.06);
+				const double c0 = rng->randf();
+				const double c2 = rng->randf();
+				O.push(K_CLIFF, Transform3D(b, org), Color(float(c0), 0.0f, float(c2), float(sc)));
+			}
+		}
+	}
+
+	// ---------------- deadwood
+	const double dw = double(r.get("deadwood", 1.0));
+	const PackedFloat32Array water_d_a = masks.get("water_dist", PackedFloat32Array());
+	const bool any_water = water_d_a.size() == mm;
+	if (dw > 0.0 && td > 0.0) {
+		// old stumps and dead trees left standing
+		rng->set_seed(uint64_t(seed * 43 + 19));
+		double sp = 12.0;
+		int cnt = int(size / sp);
+		for (int gj = 0; gj < cnt; gj++) {
+			for (int gi = 0; gi < cnt; gi++) {
+				const double x = -size * 0.5 + (double(gi) + rng->randf()) * sp;
+				const double z = -size * 0.5 + (double(gj) + rng->randf()) * sp;
+				const double roll = rng->randf();
+				const double pick_roll = rng->randf();
+				const double turn = rng->randf() * SC_TAU;
+				const double sc = rng->randf_range(0.7, 1.25);
+				const int k = cellof(x, z);
+				const bool wetland = zone[k] == 5;
+				if ((dens[k] < 0.4 && !wetland) || slope[k] > 28.0 || under[k] == 1 || rd[k] < river_half + 2.5 || pd[k] < path_half + 1.5) {
+					continue;
+				}
+				if (has_fd && fdist[k] < 2.0) {
+					continue;
+				}
+				if (roll > (wetland ? 0.2 : 0.13) * dw * g_minf(td, 1.5)) {
+					continue;
+				}
+				const double y = hf_sample(h, n, size, x, z);
+				if (pick_roll < (wetland ? 0.6 : 0.3)) {
+					const Basis lean = e_rot(v3(UtilityFunctions::cos(turn), 0, UtilityFunctions::sin(turn)), rng->randf_range(-0.09, 0.09));
+					const double tall = sc * rng->randf_range(0.7, 1.3);
+					const Transform3D xf((lean * e_rot(UP, turn)).scaled(v3(sc, tall, sc)), v3(x, y, z));
+					const double c0 = rng->randf();
+					O.push(K_SNAG, xf, Color(float(c0), 0.0f, 0.0f, float(sc)));
+				} else {
+					const double tall = sc * rng->randf_range(0.5, 1.0);
+					const Transform3D xf(e_rot(UP, turn).scaled(v3(sc, tall, sc)), v3(x, y, z));
+					const double c0 = rng->randf();
+					O.push(K_STUMP, xf, Color(float(c0), 0.0f, 0.0f, float(sc)));
+				}
+			}
+		}
+		// fallen branches under the trees
+		rng->set_seed(uint64_t(seed * 47 + 23));
+		sp = 5.0;
+		cnt = int(size / sp);
+		for (int gj = 0; gj < cnt; gj++) {
+			for (int gi = 0; gi < cnt; gi++) {
+				const double x = -size * 0.5 + (double(gi) + rng->randf()) * sp;
+				const double z = -size * 0.5 + (double(gj) + rng->randf()) * sp;
+				const double roll = rng->randf();
+				const double turn = rng->randf() * SC_TAU;
+				const double sc = rng->randf_range(0.6, 1.5);
+				const int k = cellof(x, z);
+				if (dens[k] < 0.3 || slope[k] > 30.0 || under[k] == 1 || rd[k] < river_half + 1.0 || pd[k] < path_half + 0.3) {
+					continue;
+				}
+				if (roll > 0.3 * double(dens[k]) * dw * g_minf(td, 1.5)) {
+					continue;
+				}
+				const double y = hf_sample(h, n, size, x, z);
+				const Vector3 nrm = sc_normal(h, n, size, x, z);
+				const Basis b = (e_arc(UP, nrm) * e_rot(UP, turn)).scaled(v3(sc, sc, sc));
+				const double c0 = rng->randf();
+				O.push(K_BRANCH, Transform3D(b, v3(x, y, z)), Color(float(c0), 0.0f, 0.0f, float(sc)));
+			}
+		}
+	}
+	if (dw > 0.0 && any_water && !bool(r.get("airless", false))) {
+		// driftwood along the strand line
+		rng->set_seed(uint64_t(seed * 53 + 29));
+		const float *water_d = water_d_a.ptr();
+		const double shore_w = g_maxf(double(r["shore_width"]), 0.5);
+		const double sp = 3.5;
+		const int cnt = int(size / sp);
+		for (int gj = 0; gj < cnt; gj++) {
+			for (int gi = 0; gi < cnt; gi++) {
+				const double x = -size * 0.5 + (double(gi) + rng->randf()) * sp;
+				const double z = -size * 0.5 + (double(gj) + rng->randf()) * sp;
+				const double roll = rng->randf();
+				const double turn = rng->randf() * SC_TAU;
+				const double sc = rng->randf_range(0.5, 1.4);
+				const int k = cellof(x, z);
+				if (under[k] == 1 || water_d[k] > g_maxf(shore_w * 1.6 + 1.5, cell * 1.5) || water_d[k] < 0.8 || slope[k] > 26.0 || pd[k] < path_half + 0.5) {
+					continue;
+				}
+				if (roll > (0.1 + g_minf(td, 1.0) * 0.14) * dw) {
+					continue;
+				}
+				const double y = hf_sample(h, n, size, x, z);
+				const Vector3 nrm = sc_normal(h, n, size, x, z);
+				const Basis b = (e_arc(UP, nrm) * e_rot(UP, turn)).scaled(v3(sc, sc, sc));
+				const double c0 = rng->randf();
+				O.push(K_DRIFT, Transform3D(b, v3(x, y - 0.04 * sc, z)), Color(float(c0), 0.0f, 0.0f, float(sc)));
+			}
+		}
+	}
+
+	// ---------------- great boulders standing alone, each with a few stones fallen from it
+	if (rdn > 0.0) {
+		rng->set_seed(uint64_t(seed * 59 + 31));
+		const double sp = 30.0;
+		const int cnt = int(size / sp);
+		for (int gj = 0; gj < cnt; gj++) {
+			for (int gi = 0; gi < cnt; gi++) {
+				const double x = -size * 0.5 + (double(gi) + rng->randf()) * sp;
+				const double z = -size * 0.5 + (double(gj) + rng->randf()) * sp;
+				const double roll = rng->randf();
+				const double sc = rng->randf_range(1.6, 3.4);
+				const double turn = rng->randf() * SC_TAU;
+				const double q0 = rng->randf_range(0.8, 1.25);
+				const double q1 = rng->randf_range(0.6, 1.0);
+				const double q2 = rng->randf_range(0.8, 1.25);
+				const Vector3 squash = v3(q0, q1, q2);
+				const int mates = int(rng->randi_range(0, 3));
+				double mate_rolls[9];
+				for (int q = 0; q < 9; q++) {
+					mate_rolls[q] = rng->randf();
+				}
+				const int k = cellof(x, z);
+				const int zid = zone[k];
+				double p = 0.0;
+				switch (zid) {
+					case 0: p = 0.07; break;
+					case 6: p = 0.3; break;
+					case 2: p = 0.14; break;
+					case 7: p = 0.1; break;
+					case 1: p = 0.06; break;
+					case 3: p = 0.2; break;
+					default: break;
+				}
+				if (zid >= 8 && zid - 8 < zone_count) {
+					p = zone_get(zid, "rocks", 0.0) * 0.25;
+				}
+				if (foot[k] > 0.0) {
+					p += double(foot[k]) * 0.3;
+				}
+				if (under[k] == 1 || slope[k] > 30.0 || rd[k] < river_half + 4.0 || pd[k] < path_half + 4.0 || (has_fd && fdist[k] < 5.0)) {
+					p = 0.0;
+				}
+				if (roll >= p * g_minf(rdn, 2.0)) {
+					continue;
+				}
+				const double y = hf_sample(h, n, size, x, z);
+				const Basis b = e_rot(UP, turn).scaled(squash * real_t(sc));
+				{
+					const double c0 = rng->randf();
+					const double c2 = rng->randf();
+					O.push(K_BOULDER, Transform3D(b, v3(x, y - sc * 0.25, z)), Color(float(c0), 0.0f, float(c2), float(sc)));
+				}
+				for (int mi = 0; mi < mates; mi++) {
+					const double a2 = mate_rolls[mi * 3] * SC_TAU;
+					const double d2 = sc * (1.1 + mate_rolls[mi * 3 + 1] * 1.6);
+					const double s2 = sc * (0.18 + mate_rolls[mi * 3 + 2] * 0.25);
+					const double mx = x + UtilityFunctions::cos(a2) * d2;
+					const double mz = z + UtilityFunctions::sin(a2) * d2;
+					const int mk = cellof(mx, mz);
+					if (under[mk] == 1 || pd[mk] < path_half + 0.5 || rd[mk] < river_half + 1.0) {
+						continue;
+					}
+					const double my = hf_sample(h, n, size, mx, mz);
+					O.push(K_BOULDER, Transform3D(e_rot(UP, a2 * 3.0).scaled(v3(s2, s2 * 0.75, s2)), v3(mx, my - s2 * 0.25, mz)),
+							Color(float(mate_rolls[mi * 3 + 1]), 0.0f, float(mate_rolls[mi * 3]), float(s2)));
+				}
+			}
+		}
+	}
+
+	// ---------------- rock formations: an arch, a leaning slab, a tor
+	const double fdn = double(r.get("rock_formations", 1.0));
+	if (fdn > 0.0) {
+		rng->set_seed(uint64_t(seed * 83 + 7));
+		const double fsp = g_clampf(size / 5.0, 48.0, 110.0);
+		const int fcnt = int(size / fsp) > 1 ? int(size / fsp) : 1;
+		static const char *FKINDS[4] = { "tor", "shelter", "arch", "cave" };
+		for (int gj = 0; gj < fcnt; gj++) {
+			for (int gi = 0; gi < fcnt; gi++) {
+				const double x = -size * 0.5 + (double(gi) + rng->randf_range(0.15, 0.85)) * fsp;
+				const double z = -size * 0.5 + (double(gj) + rng->randf_range(0.15, 0.85)) * fsp;
+				const double roll = rng->randf();
+				const int which = int(rng->randi_range(0, 3));
+				const double sc = rng->randf_range(0.75, 1.25);
+				const double turn = rng->randf() * SC_TAU;
+				const double tint = rng->randf();
+				if (std::abs(x) > size * 0.5 - 12.0 || std::abs(z) > size * 0.5 - 12.0) {
+					continue;
+				}
+				const int k = cellof(x, z);
+				const int zid = zone[k];
+				double p = 0.0;
+				switch (zid) {
+					case 0: p = 0.16; break;
+					case 6: p = 0.5; break;
+					case 2: p = 0.4; break;
+					case 7: p = 0.45; break;
+					case 1: p = 0.1; break;
+					case 3: p = 0.4; break;
+					default: break;
+				}
+				if (zid >= 8 && zid - 8 < zone_count) {
+					p = zone_get(zid, "rocks", 0.0) * 0.4;
+				}
+				if (under[k] == 1 || slope[k] > 22.0 || rd[k] < river_half + 12.0 || pd[k] < path_half + 9.0 || (has_fd && fdist[k] < 12.0)) {
+					p = 0.0;
+				}
+				if (roll >= p * g_minf(fdn, 2.5)) {
+					continue;
+				}
+				double y = hf_sample(h, n, size, x, z);
+				for (int a = 0; a < 6; a++) {
+					const double ang = double(a) / 6.0 * SC_TAU;
+					y = g_minf(y, hf_sample(h, n, size, x + UtilityFunctions::cos(ang) * 4.5 * sc, z + UtilityFunctions::sin(ang) * 4.5 * sc));
+				}
+				O.push(O.kind(String(FKINDS[which])), Transform3D(e_rot(UP, turn).scaled(v3(sc, sc, sc)), v3(x, y - 0.5 * sc, z)),
+						Color(float(tint), 0.0f, float(turn), float(sc)));
+			}
+		}
+	}
+
+	// ---------------- plant layers of your own zones
+	for (int zi = 0; zi < zone_count; zi++) {
+		const Dictionary zd = zones[zi];
+		const Array layers = zd.get(String("layers"), Array());
+		for (int li = 0; li < int(layers.size()); li++) {
+			const Dictionary ld = layers[li];
+			if (ld.is_empty() || double(ld.get(String("density"), 0.0)) <= 0.0) {
+				continue;
+			}
+			const int kind = O.kind(String("z") + String::num_int64(zi) + String("_") + String::num_int64(li));
+			// (a kind made again starts empty, as `out[kind] = {}` does)
+			O.kinds[size_t(kind)].keys.clear();
+			O.kinds[size_t(kind)].at.clear();
+			O.kinds[size_t(kind)].bufs.clear();
+			rng->set_seed(uint64_t(seed * 41 + int64_t(zi) * 101 + int64_t(li) * 7));
+			const double sp = std::sqrt(100.0 / double(ld[String("density")]));
+			const int cnt = int(size / sp);
+			const double clump = ld.get(String("clumping"), 0.3);
+			Ref<FastNoiseLite> cn;
+			cn.instantiate();
+			cn->set_seed(int(seed + int64_t(zi) * 13 + li));
+			cn->set_frequency(1.0 / 14.0);
+			const double max_slope = double(ld.get(String("max_slope"), 35.0));
+			const double min_scale = double(ld.get(String("min_scale"), 0.8));
+			const double max_scale = g_maxf(min_scale, double(ld.get(String("max_scale"), 1.2)));
+			const double align = double(ld.get(String("align"), 0.0));
+			const double sink = double(ld.get(String("sink"), 0.05));
+			for (int gj = 0; gj < cnt; gj++) {
+				for (int gi = 0; gi < cnt; gi++) {
+					const double x = -size * 0.5 + (double(gi) + rng->randf()) * sp;
+					const double z = -size * 0.5 + (double(gj) + rng->randf()) * sp;
+					const double roll = rng->randf();
+					const int k = cellof(x, z);
+					if (zone[k] != 8 + zi || under[k] == 1 || slope[k] > max_slope) {
+						continue;
+					}
+					if (pd[k] < path_half + 0.5 || (has_fd && fdist[k] < 1.0)) {
+						continue;
+					}
+					const double keep = 1.0 - clump * (1.0 - g_smoothstep(-0.2, 0.4, cn->get_noise_2d(x, z)));
+					if (roll >= keep) {
+						continue;
+					}
+					const double y = hf_sample(h, n, size, x, z);
+					const double sc = rng->randf_range(min_scale, max_scale);
+					const Vector3 nrm = sc_normal(h, n, size, x, z);
+					const Vector3 up = UP.lerp(nrm, real_t(align)).normalized();
+					Basis b = e_arc(UP, up) * e_rot(UP, rng->randf() * SC_TAU);
+					b = b.scaled(v3(sc, sc, sc));
+					const double c0 = rng->randf();
+					const double c2 = rng->randf();
+					O.push(kind, Transform3D(b, v3(x, y - sink, z)), Color(float(c0), 0.0f, float(c2), float(sc)));
+				}
+			}
+		}
+	}
+
+	Dictionary out;
+	for (const ScKind &K : O.kinds) {
+		Dictionary per;
+		for (size_t q = 0; q < K.keys.size(); q++) {
+			PackedFloat32Array arr;
+			arr.resize(int64_t(K.bufs[q].size()));
+			if (!K.bufs[q].empty()) {
+				memcpy(arr.ptrw(), K.bufs[q].data(), K.bufs[q].size() * sizeof(float));
+			}
+			per[K.keys[q]] = arr;
+		}
+		out[K.name] = per;
+	}
+	out["trees_pos"] = trees_pos;
+	return out;
+}
+
+// ------------------------------------------------------------------ what stands past the edge
+// VistaEdge.outskirts with its _far_fill and _thicket, line for line: the mirrored trees,
+// bushes and rocks just past the map's edge, the far country's own woods and boulders, and
+// the belt of thicket behind the edge walls.
+namespace {
+
+struct OskOut {
+	std::vector<ScKind> kinds;      // every kind worked on, by first use
+	std::vector<int> order;         // the kinds that are in `out`, in the order they went in
+
+	int kind(const String &name) {
+		for (size_t i = 0; i < kinds.size(); i++) {
+			if (kinds[i].name == name) {
+				return int(i);
+			}
+		}
+		ScKind k;
+		k.name = name;
+		kinds.push_back(k);
+		return int(kinds.size()) - 1;
+	}
+	// `out[kind] = res` when res is not empty
+	void keep(int ki) {
+		if (kinds[size_t(ki)].keys.empty()) {
+			return;
+		}
+		for (int o : order) {
+			if (o == ki) {
+				return;
+			}
+		}
+		order.push_back(ki);
+	}
+	void add(int ki, const Vector2i &key, const float row[16]) {
+		ScKind &K = kinds[size_t(ki)];
+		const int64_t id = (int64_t(key.x) << 32) ^ int64_t(uint32_t(key.y));
+		size_t slot;
+		auto found = K.at.find(id);
+		if (found == K.at.end()) {
+			slot = K.keys.size();
+			K.at[id] = slot;
+			K.keys.push_back(key);
+			K.bufs.emplace_back();
+		} else {
+			slot = found->second;
+		}
+		K.bufs[slot].insert(K.bufs[slot].end(), row, row + 16);
+	}
+};
+
+// VistaEdge._rnd
+inline double osk_rnd(double x, double z, double salt) {
+	const double v = UtilityFunctions::sin(x * 12.9898 + z * 78.233 + salt * 37.719) * 43758.5453;
+	return v - std::floor(v);
+}
+
+inline double osk_out_dist(double hf, double x, double z) {
+	const double ox = g_maxf(std::abs(x) - hf, 0.0);
+	const double oz = g_maxf(std::abs(z) - hf, 0.0);
+	return std::sqrt(ox * ox + oz * oz);
+}
+
+inline bool osk_open_side(double hf, int seams, double x, double z) {
+	if ((z < -hf && (seams & 1)) || (z > hf && (seams & 2)) || (x > hf && (seams & 4)) || (x < -hf && (seams & 8))) {
+		return false;
+	}
+	return true;
+}
+
+// True where a river that carries on past the edge runs, or its banks.
+inline bool osk_in_river(const EdgeData &E, double px, double pz) {
+	if (E.rivers.empty()) {
+		return false;
+	}
+	double rv[4];
+	edge_river_at(E, px, pz, rv);
+	return rv[0] < rv[2] + 0.22 * E.rivers[size_t(rv[3])].depth + 2.5;
+}
+
+// VistaEdge._models: up to 160 of a kind's things on the map, and how many the map has.
+int64_t osk_models(const Dictionary &sct, const String &kind, std::vector<float> &models) {
+	models.clear();
+	const Variant v = sct.get(kind, Variant());
+	if (v.get_type() != Variant::DICTIONARY) {
+		return 0;
+	}
+	const Dictionary per = v;
+	const Array keys = per.keys();
+	int64_t count = 0;
+	for (int64_t q = 0; q < keys.size(); q++) {
+		const PackedFloat32Array arr = per[keys[q]];
+		count += arr.size() / 16;
+	}
+	const int64_t every = count / 160 > 1 ? count / 160 : 1;
+	int64_t seen = 0;
+	for (int64_t q = 0; q < keys.size(); q++) {
+		const PackedFloat32Array arr = per[keys[q]];
+		const float *a = arr.ptr();
+		for (int64_t i = 0; i + 15 < arr.size(); i += 16) {
+			if (seen % every == 0) {
+				models.insert(models.end(), a + i, a + i + 16);
+			}
+			seen += 1;
+		}
+	}
+	return count;
+}
+
+} // namespace
+
+Dictionary VistaNative::outskirts(const Dictionary &p_edge, const Dictionary &opts, const Dictionary &sct, const PackedFloat32Array &p_h, double water_level, double chunk) const {
+	Dictionary out;
+	EdgeData E;
+	edge_read(p_edge, E);
+	const double reach = E.reach;
+	if (!E.on || reach <= 0.0) {
+		return out;
+	}
+	const double size = E.size;
+	const int n = E.n;
+	if (n < 2 || p_h.size() < int64_t(n) * n) {
+		return out;
+	}
+	const float *h = p_h.ptr();
+	const int seams = opts.get("seams", 0);
+	const double far_cover = opts.get("far_cover", 1.0);
+	const double thicket = opts.get("thicket", 1.0);
+	const double tree_line = opts.get("tree_line", INFINITY);
+	const int frame = opts.get("frame", 1);
+	const int ring_quads = opts.get("ring_quads", 48);
+	const double hf = size * 0.5;
+	const double lim = reach * 1.3;
+	const bool has_water = water_level > -999.0;
+	OskOut O;
+	static const char *LEFT_OUT[] = { "reed", "driftwood", "cliff", "talus" };
+	static const char *TALL[] = { "conifer", "broadleaf", "snag", "boulder" };
+
+	// the mirror images of what stands near the edge
+	const Array kinds = sct.keys();
+	for (int64_t kq = 0; kq < kinds.size(); kq++) {
+		const Variant kv = kinds[kq];
+		const Variant val = sct[kv];
+		const String kind = String(kv);
+		if (val.get_type() != Variant::DICTIONARY || kind.begins_with("_")) {
+			continue;
+		}
+		bool left = false;
+		for (const char *lo : LEFT_OUT) {
+			left = left || kind == String(lo);
+		}
+		if (left) {
+			continue;
+		}
+		const Dictionary per = val;
+		bool tall = false;
+		for (const char *t : TALL) {
+			tall = tall || kind == String(t);
+		}
+		// (a kind's mirror images start from nothing, whatever the stages before made)
+		ScKind fresh;
+		fresh.name = kind;
+		const Array keys = per.keys();
+		OskOut one;
+		one.kinds.push_back(fresh);
+		for (int64_t q = 0; q < keys.size(); q++) {
+			const Vector2i key = keys[q];
+			const double cx0 = -hf + double(key.x) * chunk;
+			const double cz0 = -hf + double(key.y) * chunk;
+			if (g_minf(g_minf(cx0 + hf, hf - (cx0 + chunk)), g_minf(cz0 + hf, hf - (cz0 + chunk))) > lim) {
+				continue;
+			}
+			const PackedFloat32Array arr_a = per[keys[q]];
+			const float *arr = arr_a.ptr();
+			for (int64_t i = 0; i + 15 < arr_a.size(); i += 16) {
+				const double x = arr[i + 3];
+				const double z = arr[i + 11];
+				double mx = INFINITY;
+				if (x + hf < lim) {
+					mx = -size - x;
+				} else if (hf - x < lim) {
+					mx = size - x;
+				}
+				double mz = INFINITY;
+				if (z + hf < lim) {
+					mz = -size - z;
+				} else if (hf - z < lim) {
+					mz = size - z;
+				}
+				if (mx == INFINITY && mz == INFINITY) {
+					continue;
+				}
+				const double lift = double(arr[i + 7]) - hf_sample(h, n, size, x, z);
+				for (int c = 0; c < 3; c++) {
+					double px = c != 1 ? mx : x;
+					double pz = c != 0 ? mz : z;
+					if (px == INFINITY || pz == INFINITY) {
+						continue;
+					}
+					px += (osk_rnd(x, z, 1.0 + c) - 0.5) * 3.0;
+					pz += (osk_rnd(x, z, 4.0 + c) - 0.5) * 3.0;
+					const double o = osk_out_dist(hf, px, pz);
+					if (o <= 0.3 || !osk_open_side(hf, seams, px, pz)) {
+						continue;
+					}
+					double k = edge_keep(E, px, pz, o);
+					if (!tall) {
+						k *= 1.0 - g_smoothstep(0.15, 0.55, o / reach);
+					}
+					if (osk_rnd(x, z, 7.0 + c) >= k) {
+						continue;
+					}
+					if (osk_in_river(E, px, pz)) {
+						continue;
+					}
+					const double y = edge_height(E, px, pz);
+					if (has_water && y < water_level + 0.25) {
+						continue;
+					}
+					const double ang = osk_rnd(x, z, 10.0 + c) * SC_TAU;
+					const double ca = UtilityFunctions::cos(ang);
+					const double sa = UtilityFunctions::sin(ang);
+					const Vector2i kk(int(std::floor((px + hf) / chunk)), int(std::floor((pz + hf) / chunk)));
+					const float row[16] = {
+						float(ca * arr[i] + sa * arr[i + 8]), float(ca * arr[i + 1] + sa * arr[i + 9]), float(ca * arr[i + 2] + sa * arr[i + 10]), float(px),
+						arr[i + 4], arr[i + 5], arr[i + 6], float(y + lift),
+						float(-sa * arr[i] + ca * arr[i + 8]), float(-sa * arr[i + 1] + ca * arr[i + 9]), float(-sa * arr[i + 2] + ca * arr[i + 10]), float(pz),
+						float(osk_rnd(x, z, 13.0 + c)), arr[i + 13], arr[i + 14], arr[i + 15] };
+					one.add(0, kk, row);
+				}
+			}
+		}
+		if (!one.kinds[0].keys.empty()) {
+			// `out[kind] = res`: a new entry, or the old one's place with the new things
+			const int ki = O.kind(kind);
+			O.kinds[size_t(ki)] = one.kinds[0];
+			O.keep(ki);
+		}
+	}
+
+	// VistaEdge._far_fill: the far country's own trees and boulders
+	if (far_cover > 0.0) {
+		const double far = g_clampf(size * 0.6, 260.0, 420.0);
+		std::unordered_map<int64_t, double> heights;
+		const double area = UtilityFunctions::pow(size + 2.0 * far, 2.0) - size * size;
+		double asked = 0.0;
+		struct Plan {
+			String kind;
+			std::vector<float> models;
+			double dens;
+			bool wooded;
+		};
+		std::vector<Plan> plans;
+		static const char *FAR_KINDS[] = { "conifer", "broadleaf", "snag", "boulder", "shrub" };
+		for (const char *fk : FAR_KINDS) {
+			Plan pl;
+			pl.kind = String(fk);
+			const int64_t count = osk_models(sct, pl.kind, pl.models);
+			if (sct.get(pl.kind, Variant()).get_type() != Variant::DICTIONARY) {
+				continue;
+			}
+			if (count < 4) {
+				continue;
+			}
+			pl.wooded = pl.kind != String("boulder") && pl.kind != String("shrub");
+			pl.dens = double(count) / (size * size) * (pl.wooded ? 1.7 : 0.5) * far_cover;
+			asked += pl.dens * area * (pl.wooded ? 0.4 : (pl.kind == String("shrub") ? 0.25 : 0.8));
+			plans.push_back(pl);
+		}
+		const double budget = 7000.0 * g_clampf(far_cover, 0.25, 2.0) * g_clampf(area / 1.0e6, 0.4, 3.0);
+		const double trim = g_minf(1.0, budget / g_maxf(asked, 1.0));
+		const double inner = hf + double(frame) * chunk;
+		const double ring = size + 2.0 * double(frame) * chunk;
+		const double rstp = ring / double(ring_quads);
+		auto corner = [&](int qi, int qj) -> double {
+			const int64_t id = (int64_t(qi) << 32) ^ int64_t(uint32_t(qj));
+			auto f = heights.find(id);
+			if (f != heights.end()) {
+				return f->second;
+			}
+			const double v = edge_height(E, double(qi) * rstp - ring * 0.5, double(qj) * rstp - ring * 0.5);
+			heights[id] = v;
+			return v;
+		};
+		// VistaEdge.drawn_height
+		auto drawn_height = [&](double x, double z) -> double {
+			if (std::abs(x) <= inner && std::abs(z) <= inner) {
+				return edge_height(E, x, z);
+			}
+			const double gx = (x + ring * 0.5) / rstp;
+			const double gz = (z + ring * 0.5) / rstp;
+			const int i = int(std::floor(gx));
+			const int j = int(std::floor(gz));
+			const double fx = gx - i;
+			const double fz = gz - j;
+			const double c0 = corner(i, j);
+			const double c1 = corner(i + 1, j);
+			const double c2 = corner(i, j + 1);
+			const double c3 = corner(i + 1, j + 1);
+			if (fx + fz <= 1.0) {
+				return c0 + (c1 - c0) * fx + (c2 - c0) * fz;
+			}
+			return c3 + (c2 - c3) * (1.0 - fx) + (c1 - c3) * (1.0 - fz);
+		};
+		double salt = 0.0;
+		for (const Plan &plan : plans) {
+			const bool shrub = plan.kind == String("shrub");
+			const float *models = plan.models.data();
+			const double stp = g_maxf(1.0 / std::sqrt(g_maxf(plan.dens * trim, 1e-6)), 2.5);
+			const int ki = O.kind(plan.kind);
+			const int count = int(plan.models.size() / 16);
+			salt += 31.0;
+			const double flim = hf + far;
+			const int j0 = int(std::ceil(-flim / stp));
+			const int j1 = int(std::floor(flim / stp));
+			for (int cj = j0; cj <= j1; cj++) {
+				const bool inside_rows = std::abs(double(cj) * stp) < hf - stp;
+				for (int ci = j0; ci <= j1; ci++) {
+					if (inside_rows && std::abs(double(ci) * stp) < hf - stp) {
+						continue;
+					}
+					const double px = (double(ci) + osk_rnd(ci, cj, salt + 1.0) - 0.5) * stp;
+					const double pz = (double(cj) + osk_rnd(ci, cj, salt + 2.0) - 0.5) * stp;
+					const double o = osk_out_dist(hf, px, pz);
+					if (o <= reach * 0.2 || o >= far || !osk_open_side(hf, seams, px, pz)) {
+						continue;
+					}
+					if (shrub && o > 150.0) {
+						continue;
+					}
+					const double wob = UtilityFunctions::sin(px * 0.019 + 0.7) * UtilityFunctions::sin(pz * 0.023 + 2.2);
+					double p = g_smoothstep(reach * 0.2, reach * 0.9, o) * (1.0 - g_smoothstep(0.7, 1.0, o / far + wob * 0.12));
+					if (plan.wooded) {
+						p *= g_smoothstep(0.56, 0.44, edge_noise(E, px / 260.0, pz / 260.0, 0, 2));
+					}
+					if (osk_rnd(ci, cj, salt + 3.0) >= p) {
+						continue;
+					}
+					if (osk_in_river(E, px, pz)) {
+						continue;
+					}
+					const double y = drawn_height(px, pz);
+					if (has_water && y < water_level + 0.25) {
+						continue;
+					}
+					if (plan.wooded && y > tree_line) {
+						continue;
+					}
+					int mi = int(osk_rnd(ci, cj, salt + 4.0) * double(count));
+					if (mi > count - 1) {
+						mi = count - 1;
+					}
+					const int m = mi * 16;
+					const double ang = osk_rnd(ci, cj, salt + 5.0) * SC_TAU;
+					const double ca = UtilityFunctions::cos(ang);
+					const double sa = UtilityFunctions::sin(ang);
+					const Vector2i kk(int(std::floor((px + hf) / chunk)), int(std::floor((pz + hf) / chunk)));
+					const float row[16] = {
+						float(ca * models[m] + sa * models[m + 8]), float(ca * models[m + 1] + sa * models[m + 9]), float(ca * models[m + 2] + sa * models[m + 10]), float(px),
+						models[m + 4], models[m + 5], models[m + 6], float(y - 0.25),
+						float(-sa * models[m] + ca * models[m + 8]), float(-sa * models[m + 1] + ca * models[m + 9]), float(-sa * models[m + 2] + ca * models[m + 10]), float(pz),
+						float(osk_rnd(ci, cj, salt + 6.0)), models[m + 13], models[m + 14], models[m + 15] };
+					O.add(ki, kk, row);
+				}
+			}
+			O.keep(ki);
+		}
+	}
+
+	// VistaEdge._thicket: a belt of the map's own bushes, trees and boulders behind the walls
+	if (thicket > 0.0) {
+		struct TPlan {
+			const char *kind;
+			double step, share;
+			int need;
+			double grow;
+		};
+		static const TPlan TPLANS[5] = { { "shrub", 2.2, 0.62, 8, 1.35 }, { "broadleaf", 4.5, 0.5, 30, 1.0 }, { "conifer", 4.5, 0.5, 30, 1.0 },
+			{ "boulder", 7.0, 0.3, 3, 1.0 }, { "rock", 5.0, 0.3, 3, 1.3 } };
+		double asked = 0.0;
+		for (const TPlan &plan : TPLANS) {
+			asked += size * 4.0 * 8.0 / (plan.step * plan.step) * plan.share;
+		}
+		const double widen = std::sqrt(g_maxf(asked / (4000.0 * g_clampf(thicket, 0.25, 2.0)), 1.0)) / std::sqrt(g_clampf(thicket, 0.25, 2.0));
+		double salt = 500.0;
+		std::vector<float> models_v;
+		for (const TPlan &plan : TPLANS) {
+			const String kind(plan.kind);
+			const int64_t have = osk_models(sct, kind, models_v);
+			salt += 17.0;
+			if (have < plan.need) {
+				continue;
+			}
+			const float *models = models_v.data();
+			const int count = int(models_v.size() / 16);
+			const double stp = plan.step * g_maxf(widen, 0.6);
+			const double grow = plan.grow;
+			const bool tree = kind == String("broadleaf") || kind == String("conifer");
+			const int ki = O.kind(kind);
+			const double tlim = hf + 9.0;
+			const int a0 = int(std::ceil(-tlim / stp));
+			const int a1 = int(std::floor(tlim / stp));
+			for (int cj = a0; cj <= a1; cj++) {
+				const bool inside_rows = std::abs(double(cj) * stp) < hf - stp;
+				for (int ci = a0; ci <= a1; ci++) {
+					if (inside_rows && std::abs(double(ci) * stp) < hf - stp) {
+						continue;
+					}
+					const double px = (double(ci) + osk_rnd(ci, cj, salt + 1.0) - 0.5) * stp;
+					const double pz = (double(cj) + osk_rnd(ci, cj, salt + 2.0) - 0.5) * stp;
+					const double o = osk_out_dist(hf, px, pz);
+					if (o < (tree ? 2.5 : 0.8) || o > 9.0 || !osk_open_side(hf, seams, px, pz)) {
+						continue;
+					}
+					if (osk_rnd(ci, cj, salt + 3.0) >= plan.share) {
+						continue;
+					}
+					if (osk_in_river(E, px, pz)) {
+						continue;
+					}
+					const double y = edge_height(E, px, pz);
+					if (has_water && y < water_level + 0.25) {
+						continue;
+					}
+					if (tree && y > tree_line) {
+						continue;
+					}
+					int mi = int(osk_rnd(ci, cj, salt + 4.0) * double(count));
+					if (mi > count - 1) {
+						mi = count - 1;
+					}
+					const int m = mi * 16;
+					const double ang = osk_rnd(ci, cj, salt + 5.0) * SC_TAU;
+					const double ca = UtilityFunctions::cos(ang) * grow;
+					const double sa = UtilityFunctions::sin(ang) * grow;
+					const Vector2i kk(int(std::floor((px + hf) / chunk)), int(std::floor((pz + hf) / chunk)));
+					const float row[16] = {
+						float(ca * models[m] + sa * models[m + 8]), float(ca * models[m + 1] + sa * models[m + 9]), float(ca * models[m + 2] + sa * models[m + 10]), float(px),
+						float(double(models[m + 4]) * grow), float(double(models[m + 5]) * grow), float(double(models[m + 6]) * grow), float(y - 0.1),
+						float(-sa * models[m] + ca * models[m + 8]), float(-sa * models[m + 1] + ca * models[m + 9]), float(-sa * models[m + 2] + ca * models[m + 10]), float(pz),
+						float(osk_rnd(ci, cj, salt + 6.0)), models[m + 13], models[m + 14], models[m + 15] };
+					O.add(ki, kk, row);
+				}
+			}
+			O.keep(ki);
+		}
+	}
+
+	for (int ki : O.order) {
+		const ScKind &K = O.kinds[size_t(ki)];
+		Dictionary per;
+		for (size_t q = 0; q < K.keys.size(); q++) {
+			PackedFloat32Array arr;
+			arr.resize(int64_t(K.bufs[q].size()));
+			if (!K.bufs[q].empty()) {
+				memcpy(arr.ptrw(), K.bufs[q].data(), K.bufs[q].size() * sizeof(float));
+			}
+			per[K.keys[q]] = arr;
+		}
+		out[K.name] = per;
+	}
+	return out;
+}
+
+// ------------------------------------------------------------------ the ground's maps
+// The row passes of VistaMasks.compute that come before the weights: what each cell of the
+// maps is (height, slope, distances, under water), how wooded it wants to be, and which
+// zone it falls in. Each is the GDScript's own loop, line for line, for rows j0..j1 (and
+// columns i0..i1), and is safe to call from several threads at once.
+
+// `basics`: [hm, slope, rd, pd, rdd, fdm, under, steep, surf] for rows j0..j1.
+Array VistaNative::mask_basics(const Dictionary &P, int j0, int j1) const {
+	const PackedFloat32Array h_a = P["h"];
+	const PackedFloat32Array river_a = P["river_dist"];
+	const PackedFloat32Array path_a = P["path_dist"];
+	const PackedFloat32Array road_a = P["road_src"];
+	const PackedFloat32Array feat_a = P["feat_src"];
+	const PackedFloat32Array pond_a = P["pond_src"];
+	const int n = P["n"];
+	const int m = P["m"];
+	const int step = P["step"];
+	const double spn = P["spn"];
+	const double wl = P["wl"];
+	const bool has_water = P["has_water"];
+	const double road_half = P["road_half"];
+	const double path_half0 = P["path_half0"];
+	const int64_t nn = int64_t(n) * n;
+	const bool has_road = road_a.size() == nn;
+	const bool has_feat = feat_a.size() == nn;
+	const bool has_ponds = pond_a.size() == nn;
+	const int c = (j1 - j0) * m;
+	PackedFloat32Array hm_o, slope_o, rd_o, pd_o, rdd_o, fdm_o, surf_o;
+	PackedByteArray under_o, steep_o;
+	hm_o.resize(c);
+	slope_o.resize(c);
+	rd_o.resize(c);
+	pd_o.resize(c);
+	rdd_o.resize(c);
+	fdm_o.resize(c);
+	surf_o.resize(c);
+	under_o.resize(c);
+	steep_o.resize(c);
+	Array res;
+	if (c <= 0 || h_a.size() < nn || river_a.size() < nn || path_a.size() < nn) {
+		return res;
+	}
+	const float *h = h_a.ptr();
+	const float *river_dist = river_a.ptr();
+	const float *path_dist = path_a.ptr();
+	const float *road_src = road_a.ptr();
+	const float *feat_src = feat_a.ptr();
+	const float *pond_src = pond_a.ptr();
+	float *hm = hm_o.ptrw();
+	float *slope = slope_o.ptrw();
+	float *rd = rd_o.ptrw();
+	float *pd = pd_o.ptrw();
+	float *rdd = rdd_o.ptrw();
+	float *fdm = fdm_o.ptrw();
+	float *surf = surf_o.ptrw();
+	uint8_t *under = under_o.ptrw();
+	uint8_t *steep = steep_o.ptrw();
+	for (int j = j0; j < j1; j++) {
+		for (int i = 0; i < m; i++) {
+			const int gi = i * step;
+			const int gj = j * step;
+			const int gk = gj * n + gi;
+			const int kk = (j - j0) * m + i;
+			const double hv = h[gk];
+			hm[kk] = h[gk];
+			const int ia = gi - 1 > 0 ? gi - 1 : 0;
+			const int ib = gi + 1 < n - 1 ? gi + 1 : n - 1;
+			const int ja = gj - 1 > 0 ? gj - 1 : 0;
+			const int jb = gj + 1 < n - 1 ? gj + 1 : n - 1;
+			const double gx = (double(h[gj * n + ib]) - double(h[gj * n + ia])) / (double(ib - ia) * spn);
+			const double gz = (double(h[jb * n + gi]) - double(h[ja * n + gi])) / (double(jb - ja) * spn);
+			const double sl = UtilityFunctions::atan(std::sqrt(gx * gx + gz * gz)) * (180.0 / 3.14159265358979323846);
+			slope[kk] = float(sl);
+			rd[kk] = river_dist[gk];
+			pd[kk] = path_dist[gk];
+			rdd[kk] = has_road ? road_src[gk] : float(1e9);
+			fdm[kk] = has_feat ? feat_src[gk] : float(1e9);
+			pd[kk] = float(g_minf(double(pd[kk]), double(rdd[kk]) - road_half + path_half0));
+			under[kk] = 0;
+			surf[kk] = float(-1e9);
+			if (has_water && hv < wl) {
+				under[kk] = 1;
+				surf[kk] = float(wl);
+			}
+			if (has_ponds && double(pond_src[gk]) > hv) {
+				under[kk] = 1;
+				surf[kk] = float(g_maxf(double(surf[kk]), double(pond_src[gk])));
+			}
+			steep[kk] = sl > 40.0 ? 1 : 0;
+		}
+	}
+	res.push_back(hm_o);
+	res.push_back(slope_o);
+	res.push_back(rd_o);
+	res.push_back(pd_o);
+	res.push_back(rdd_o);
+	res.push_back(fdm_o);
+	res.push_back(under_o);
+	res.push_back(steep_o);
+	res.push_back(surf_o);
+	return res;
+}
+
+// `scoring`: [fscore, land_scores] for rows j0..j1 and columns i0..i1.
+Array VistaNative::mask_scores(const Dictionary &P, int j0, int j1, int i0, int i1) const {
+	const PackedFloat32Array slope_a = P["slope"];
+	const PackedFloat32Array rd_a = P["rd"];
+	const PackedByteArray under_a = P["under"];
+	const Ref<FastNoiseLite> mn = P["mn"];
+	const int m = P["m"];
+	const double size = P["size"];
+	const double cell = P["cell"];
+	const double ox = P["ox"];
+	const double oz = P["oz"];
+	const float *slope = slope_a.ptr();
+	const float *rd = rd_a.ptr();
+	const uint8_t *under = under_a.ptr();
+	const int w = i1 - i0;
+	PackedFloat32Array fscore_o;
+	fscore_o.resize(int64_t(j1 - j0) * w);
+	float *fscore = fscore_o.ptrw();
+	std::vector<float> land;
+	for (int j = j0; j < j1; j++) {
+		const double z = -size * 0.5 + double(j) * cell;
+		for (int i = i0; i < i1; i++) {
+			const double x = -size * 0.5 + double(i) * cell;
+			const int k = j * m + i;
+			const int kk = (j - j0) * w + i - i0;
+			const bool by_river = rd[k] < 60.0;
+			fscore[kk] = float(mn->get_noise_2d((x + ox) * 1.7 + 500.0, (z + oz) * 1.7) * 0.6 + mn->get_noise_2d((x + ox), (z + oz)) * 0.4 -
+					g_smoothstep(20.0, 34.0, slope[k]) * 0.3 + (by_river ? 0.2 : 0.0) * 0.5);
+			if (under[k] == 0 && j % 4 == 0 && i % 4 == 0) {
+				land.push_back(float(double(fscore[kk]) - (by_river ? 0.1 : 0.0)));
+			}
+		}
+	}
+	PackedFloat32Array land_o;
+	land_o.resize(int64_t(land.size()));
+	if (!land.empty()) {
+		memcpy(land_o.ptrw(), land.data(), land.size() * sizeof(float));
+	}
+	Array res;
+	res.push_back(fscore_o);
+	res.push_back(land_o);
+	return res;
+}
+
+// `zoning`: [zone, wood, wet, foot, top, shore] for rows j0..j1 and columns i0..i1.
+Array VistaNative::mask_zones(const Dictionary &P, int j0, int j1, int i0, int i1) const {
+	const PackedFloat32Array hm_a = P["hm"];
+	const PackedFloat32Array slope_a = P["slope"];
+	const PackedFloat32Array rd_a = P["rd"];
+	const PackedFloat32Array water_a = P["water_d"];
+	const PackedByteArray under_a = P["under"];
+	const PackedByteArray steep_a = P["steep"];
+	const PackedFloat32Array cliff_d_a = P["cliff_d"];
+	const PackedFloat32Array cliff_src_a = P["cliff_src"];
+	const PackedFloat32Array fscore_a = P["fscore"];
+	const PackedByteArray paint_a = P["paint"];
+	const Ref<FastNoiseLite> mn = P["mn"];
+	const Ref<FastNoiseLite> pn = P["pn"];
+	const int m = P["m"];
+	const double size = P["size"];
+	const double cell = P["cell"];
+	const double ox = P["ox"];
+	const double oz = P["oz"];
+	const double moist_bias = P["moist_bias"];
+	const double river_half = P["river_half"];
+	const bool any_water = P["any_water"];
+	const double shore_w = P["shore_w"];
+	const bool river_dry = P["river_dry"];
+	const double cliff_spread = P["cliff_spread"];
+	const bool desert = P["desert"];
+	const bool coastal = P["coastal"];
+	const bool has_water = P["has_water"];
+	const double wl = P["wl"];
+	const double tree_line = P["tree_line"];
+	const double snow_line = P["snow_line"];
+	const double rock_slope = P["rock_slope"];
+	const double f_thresh = P["f_thresh"];
+	const float *hm = hm_a.ptr();
+	const float *slope = slope_a.ptr();
+	const float *rd = rd_a.ptr();
+	const float *water_d = water_a.ptr();
+	const uint8_t *under = under_a.ptr();
+	const uint8_t *steep = steep_a.ptr();
+	const float *cliff_d = cliff_d_a.ptr();
+	const float *cliff_src = cliff_src_a.ptr();
+	const float *fscore = fscore_a.ptr();
+	const uint8_t *paint = paint_a.ptr();
+	const bool painted = paint_a.size() == int64_t(m) * m;
+	const int w = i1 - i0;
+	const int64_t c = int64_t(j1 - j0) * w;
+	PackedByteArray zone_o;
+	PackedFloat32Array wood_o, wet_o, foot_o, top_o, shore_o;
+	zone_o.resize(c);
+	wood_o.resize(c);
+	wet_o.resize(c);
+	foot_o.resize(c);
+	top_o.resize(c);
+	shore_o.resize(c);
+	foot_o.fill(0.0f);
+	top_o.fill(0.0f);
+	shore_o.fill(0.0f);
+	uint8_t *zone = zone_o.ptrw();
+	float *wood = wood_o.ptrw();
+	float *wet = wet_o.ptrw();
+	float *foot = foot_o.ptrw();
+	float *top = top_o.ptrw();
+	float *shore = shore_o.ptrw();
+	for (int j = j0; j < j1; j++) {
+		const double z = -size * 0.5 + double(j) * cell;
+		for (int i = i0; i < i1; i++) {
+			const double x = -size * 0.5 + double(i) * cell;
+			const int k = j * m + i;
+			const int kk = (j - j0) * w + i - i0;
+			const double hv = hm[k];
+			const double sl = slope[k];
+			double moist = g_clampf(mn->get_noise_2d((x + ox), (z + oz)) * 0.55 + 0.5 + (moist_bias - 0.5) * 0.8, 0.0, 1.0);
+			const double near_river = 1.0 - g_smoothstep(river_half, river_half + 40.0, rd[k]);
+			moist = g_clampf(moist + near_river * 0.25, 0.0, 1.0);
+			const double wd = any_water ? double(water_d[k]) : 1e9;
+			const double lake_near = 1.0 - g_smoothstep(0.0, 30.0, wd);
+			moist = g_clampf(moist + lake_near * 0.25, 0.0, 1.0);
+
+			// shore and river bank wetness
+			double wv = 0.0;
+			if (any_water && under[k] == 0) {
+				wv = 1.0 - g_smoothstep(0.0, shore_w, wd);
+				shore[kk] = float(1.0 - g_smoothstep(0.0, shore_w * 2.5, wd));
+			}
+			if (!river_dry) {
+				wv = g_maxf(wv, 1.0 - g_smoothstep(river_half, river_half + shore_w, rd[k]));
+			}
+			if (under[k] == 1) {
+				wv = 1.0;
+			}
+			wet[kk] = float(wv);
+
+			// cliffs
+			if (steep[k] == 0 && cliff_d[k] < cliff_spread) {
+				const double f = 1.0 - double(cliff_d[k]) / cliff_spread;
+				if (hv < double(cliff_src[k]) - 1.5) {
+					foot[kk] = float(f * (0.6 + pn->get_noise_2d((x + ox), (z + oz)) * 0.4));
+				} else {
+					top[kk] = float(f);
+				}
+			} else if (steep[k] == 1) {
+				top[kk] = 0.0f;
+			}
+
+			// automatic zone
+			int zid = 0;
+			if (desert) {
+				zid = 7;
+				if (moist > 0.55 || near_river > 0.4) {
+					zid = 2;
+				}
+			}
+			if (!desert && fscore[k] > f_thresh && sl < 34.0) {
+				zid = 1;
+			}
+			if (!desert && moist > 0.78 && sl < 6.0 && (near_river > 0.3 || lake_near > 0.3)) {
+				zid = 5;
+			}
+			if (hv > tree_line + pn->get_noise_2d((x + ox) * 0.3, (z + oz) * 0.3) * 12.0) {
+				zid = 6;
+			}
+			if (coastal && has_water && wd < 26.0 + mn->get_noise_2d((x + ox) * 3.0, (z + oz) * 3.0) * 14.0 && hv < wl + 4.0) {
+				zid = 4;
+			}
+			if (sl > rock_slope + 8.0 || hv > snow_line + 30.0) {
+				zid = 3;
+			}
+			if (painted && paint[k] > 0) {
+				zid = paint[k] - 1;
+			}
+			zone[kk] = uint8_t(zid);
+			wood[kk] = zid == 1 ? 1.0f : 0.0f;
+		}
+	}
+	Array res;
+	res.push_back(zone_o);
+	res.push_back(wood_o);
+	res.push_back(wet_o);
+	res.push_back(foot_o);
+	res.push_back(top_o);
+	res.push_back(shore_o);
+	return res;
+}
+
+// ------------------------------------------------------------------ the land's first shape
+// The two row passes of VistaHeightfield.generate_base: the landform before erosion
+// (`shape_rows`) and the fine detail laid over the eroded land (`fine_rows`).
+namespace {
+
+// Godot's fposmod
+inline double g_fposmod(double x, double y) {
+	double value = std::fmod(x, y);
+	if (((value < 0) && (y > 0)) || ((value > 0) && (y < 0))) {
+		value += y;
+	}
+	value += 0.0;
+	return value;
+}
+
+// VistaHeightfield._curve_dist
+inline double lf_curve_dist(const Vector2 *curve, int64_t count, double x, double z) {
+	const double z0 = curve[0].y;
+	const int64_t k = int64_t((z - z0) / 4.0);
+	double best = 1e9;
+	const Vector2 p = Vector2(real_t(x), real_t(z));
+	if (k >= count) {
+		return p.distance_to(curve[count - 1]);
+	}
+	for (int o = -6; o < 7; o++) {
+		const int64_t q = k + o;
+		if (q < 0 || q >= count) {
+			continue;
+		}
+		const double d = p.distance_to(curve[q]);
+		if (d < best) {
+			best = d;
+		}
+	}
+	return best;
+}
+
+// VistaHeightfield.valley_shape
+inline double lf_valley(double d, double vdepth, double vwidth, bool alpine, double relief) {
+	const double t = g_clampf(d / (vwidth * 0.5), 0.0, 1.0);
+	const double u = 1.0 - t * t;
+	double out = -(vdepth * u * u * (3.0 - 2.0 * u) * 0.5 + vdepth * u * 0.5);
+	if (alpine) {
+		out += relief * 0.55 * g_smoothstep(vwidth * 0.4, vwidth * 1.7, d);
+	}
+	return out;
+}
+
+} // namespace
+
+Array VistaNative::land_rows(const Dictionary &P, int j0, int j1) const {
+	const Ref<FastNoiseLite> hills = P["hills"];
+	const Ref<FastNoiseLite> ridge = P["ridge"];
+	const Ref<FastNoiseLite> plateau = P["plateau"];
+	const Ref<FastNoiseLite> coastn = P["coastn"];
+	const PackedVector2Array curve_a = P["curve"];
+	const Vector2 *curve = curve_a.ptr();
+	const int64_t curve_n = curve_a.size();
+	const int e = P["e"];
+	const double size = P["size"];
+	const double sp = P["sp"];
+	const double ox = P["ox"];
+	const double oz = P["oz"];
+	const double base_h = P["base_h"];
+	const double relief = P["relief"];
+	const double ridges = P["ridges"];
+	const double vdepth = P["vdepth"];
+	const double vwidth = P["vwidth"];
+	const double bdepth = P["bdepth"];
+	const double coast = P["coast"];
+	const int steps = P["steps"];
+	const double mesa_h = P["mesa_h"];
+	const bool alpine = P["alpine"];
+	const double island = P["island"];
+	const double volcano = P["volcano"];
+	const double crater = P["crater"];
+	const double canyon = P["canyon"];
+	const double canyon_w = P["canyon_w"];
+	const Vector2 vcenter = P["vcenter"];
+	const double vrad = P["vrad"];
+	const double crad = P["crad"];
+	const Array islands = P["islands"];
+	std::vector<Vector2> isl_c;
+	std::vector<double> isl_r;
+	for (int64_t q = 0; q < islands.size(); q++) {
+		const Array one = islands[q];
+		isl_c.push_back(Vector2(one[0]));
+		isl_r.push_back(double(one[1]));
+	}
+	PackedFloat32Array o_a;
+	o_a.resize(int64_t(j1 - j0) * e);
+	float *o = o_a.ptrw();
+	Array res;
+	if (curve_n < 1 && (vdepth > 0.0 || alpine || canyon > 0.0)) {
+		return res;
+	}
+	for (int j = j0; j < j1; j++) {
+		const double z = -size * 0.5 + double(j) * sp;
+		for (int i = 0; i < e; i++) {
+			const double x = -size * 0.5 + double(i) * sp;
+			const double v = (hills->get_noise_2d(x + ox, z + oz) * 0.5 + 0.5);
+			double hh = base_h + v * relief * (1.0 - ridges * 0.6);
+			if (ridges > 0.0) {
+				const double rv = ridge->get_noise_2d(x + ox, z + oz) * 0.5 + 0.5;
+				hh += g_smoothstep(0.0, 1.0, rv) * rv * relief * ridges;
+			}
+			if (vdepth > 0.0 || alpine) {
+				hh += lf_valley(lf_curve_dist(curve, curve_n, x, z), vdepth, vwidth, alpine, relief);
+			}
+			if (bdepth > 0.0) {
+				const double rr = double(Vector2(real_t(x), real_t(z)).length()) / (size * 0.4);
+				hh -= bdepth * (1.0 - g_smoothstep(0.0, 1.0, rr));
+				hh += bdepth * 0.3 * g_smoothstep(0.85, 1.3, rr);
+			}
+			if (steps > 0) {
+				const double p = plateau->get_noise_2d(x + ox, z + oz) * 0.5 + 0.5;
+				for (int s = 0; s < steps; s++) {
+					const double th = 0.42 + double(s) * 0.11;
+					hh += mesa_h / double(steps) * g_smoothstep(th - 0.012, th + 0.012, p);
+				}
+			}
+			if (coast > 0.0) {
+				// VistaHeightfield.coast_shape
+				const double wx = x + ox;
+				const double wz = z + oz;
+				const double ct = wz / (size * 0.5) + coastn->get_noise_2d(wx, wz) * 0.45;
+				const double landf = 1.0 - g_smoothstep(-0.15, 0.55, ct);
+				hh = g_lerp(hh, hh * landf - 14.0 * g_smoothstep(0.1, 0.9, ct), coast);
+			}
+			if (volcano > 0.0) {
+				const double vd = Vector2(real_t(x), real_t(z)).distance_to(vcenter);
+				const double ang = UtilityFunctions::atan2(z - double(vcenter.y), x - double(vcenter.x));
+				const double gully = coastn->get_noise_2d(ang * 120.0, vd * 0.6) * 0.18;
+				const double outer = volcano * UtilityFunctions::pow(1.0 - g_smoothstep(crad * 0.65, vrad, vd), 1.35) * (1.0 + gully);
+				const double inner = crater * UtilityFunctions::pow(1.0 - g_smoothstep(crad * 0.2, crad, vd), 0.9);
+				hh += outer - inner;
+			}
+			if (canyon > 0.0) {
+				// VistaHeightfield.canyon_cut
+				const double cd = lf_curve_dist(curve, curve_n, x, z);
+				const double ct2 = cd / (canyon_w * 0.5) + coastn->get_noise_2d((x + ox) * 2.0, (z + oz) * 2.0) * 0.12;
+				const double depth_f = 1.0 - g_smoothstep(0.35, 1.1, ct2);
+				const double steps_c = 5.0;
+				const double stepped = (std::floor(depth_f * steps_c) + g_smoothstep(0.7, 1.0, g_fposmod(depth_f * steps_c, 1.0))) / steps_c;
+				hh -= canyon * stepped;
+			}
+			if (island > 0.0) {
+				// VistaHeightfield.island_shape
+				const double wx = x + ox;
+				const double wz = z + oz;
+				double mm = 0.0;
+				const double nz = coastn->get_noise_2d(wx, wz) * 0.3;
+				const Vector2 wp = Vector2(real_t(wx), real_t(wz));
+				for (size_t q = 0; q < isl_c.size(); q++) {
+					const double rr = double(wp.distance_to(isl_c[q])) / isl_r[q] + nz;
+					mm = g_maxf(mm, 1.0 - g_smoothstep(0.25, 1.0, rr));
+				}
+				hh = g_lerp(hh, hh * mm - 22.0 * (1.0 - mm), island);
+			}
+			o[(j - j0) * e + i] = float(hh);
+		}
+	}
+	res.push_back(o_a);
+	return res;
+}
+
+Array VistaNative::fine_rows(const Dictionary &P, int j0, int j1) const {
+	const PackedFloat32Array out_a = P["out"];
+	const Ref<FastNoiseLite> fn = P["fn"];
+	const int n = P["n"];
+	const double size = P["size"];
+	const double spn = P["spn"];
+	const double ox = P["ox"];
+	const double oz = P["oz"];
+	const double fine = P["fine"];
+	const float *out = out_a.ptr();
+	PackedFloat32Array o_a;
+	o_a.resize(int64_t(j1 - j0) * n);
+	o_a.fill(0.0f);
+	float *o = o_a.ptrw();
+	Array res;
+	if (out_a.size() < int64_t(n) * n) {
+		return res;
+	}
+	const int ja = j0 > 1 ? j0 : 1;
+	const int jb = j1 < n - 1 ? j1 : n - 1;
+	for (int j = ja; j < jb; j++) {
+		const double z = -size * 0.5 + double(j) * spn;
+		for (int i = 1; i < n - 1; i++) {
+			const int k = j * n + i;
+			const double gx = (double(out[k + 1]) - double(out[k - 1])) / (2.0 * spn);
+			const double gz = (double(out[k + n]) - double(out[k - n])) / (2.0 * spn);
+			const double steep = g_clampf(std::sqrt(gx * gx + gz * gz), 0.0, 1.5);
+			o[k - j0 * n] = float(fn->get_noise_2d(-size * 0.5 + double(i) * spn + ox, z + oz) * fine * (0.35 + steep * 0.6));
+		}
+	}
+	res.push_back(o_a);
+	return res;
+}
+
+// a[k] += b[k] for every k, as GDScript does it (a 64-bit sum stored back as 32-bit).
+PackedFloat32Array VistaNative::add_to(const PackedFloat32Array &p_a, const PackedFloat32Array &p_b) const {
+	PackedFloat32Array out = p_a;
+	const int64_t count = p_a.size() < p_b.size() ? p_a.size() : p_b.size();
+	float *w = out.ptrw();
+	const float *b = p_b.ptr();
+	for (int64_t k = 0; k < count; k++) {
+		w[k] = float(double(w[k]) + double(b[k]));
+	}
+	return out;
+}
+
+// ------------------------------------------------------------------ rivers
+// The three passes of VistaHeightfield.carve_rivers that go over the height grid: the cut
+// along one river's line, the softening of the cut's sides, and the raising of the banks.
+// GDScript changes its arrays where they stand, which a library cannot do, so each pass
+// gives back the cells it changed and their new values, and the script writes them in.
+
+// One river's cut: for each stretch of the line, the cells within reach.
+Dictionary VistaNative::river_cut(const Dictionary &P) const {
+	const PackedFloat32Array h_a = P["h"];
+	const PackedVector2Array pts_a = P["pts"];
+	const PackedFloat32Array bed_a = P["bed"];
+	const PackedFloat32Array wys_a = P["wys"];
+	const PackedFloat32Array rd_a = P["river_dist"];
+	PackedFloat32Array near_d_a = P["near_d"];
+	PackedFloat32Array near_y_a = P["near_y"];
+	PackedFloat32Array near_w_a = P["near_w"];
+	PackedFloat32Array near_e_a = P["near_e"];
+	const int n = P["n"];
+	const double size = P["size"];
+	const double reach = P["reach"];
+	const double half = P["half"];
+	const double depth = P["depth"];
+	const double bank_slope = P["bank_slope"];
+	const double waterline = P["waterline"];
+	const double edge = P["edge"];
+	const bool dry = P["dry"];
+	Dictionary res;
+	const int64_t nn = int64_t(n) * n;
+	const int64_t count = pts_a.size();
+	if (n < 2 || h_a.size() < nn || rd_a.size() < nn || bed_a.size() < count || wys_a.size() < count ||
+			(!dry && (near_d_a.size() < nn || near_y_a.size() < nn || near_w_a.size() < nn || near_e_a.size() < nn))) {
+		return res;
+	}
+	const double sp = size / double(n - 1);
+	const float *h = h_a.ptr();
+	const Vector2 *pts = pts_a.ptr();
+	const float *bed = bed_a.ptr();
+	const float *wys = wys_a.ptr();
+	std::vector<float> rd(rd_a.ptr(), rd_a.ptr() + nn);
+	std::vector<uint8_t> rd_set(size_t(nn), 0);
+	std::vector<int32_t> rd_cells;
+	float *near_d = dry ? nullptr : near_d_a.ptrw();
+	float *near_y = dry ? nullptr : near_y_a.ptrw();
+	float *near_w = dry ? nullptr : near_w_a.ptrw();
+	float *near_e = dry ? nullptr : near_e_a.ptrw();
+	std::unordered_map<int32_t, double> cut;
+	std::vector<int32_t> cut_cells;
+	for (int64_t s = 1; s < count; s++) {
+		const Vector2 a = pts[s - 1];
+		const Vector2 b = pts[s];
+		const int i0 = g_clampi(int((g_minf(a.x, b.x) - reach + size * 0.5) / sp), 0, n - 1);
+		const int i1 = g_clampi(int((g_maxf(a.x, b.x) + reach + size * 0.5) / sp) + 1, 0, n - 1);
+		const int j0 = g_clampi(int((g_minf(a.y, b.y) - reach + size * 0.5) / sp), 0, n - 1);
+		const int j1 = g_clampi(int((g_maxf(a.y, b.y) + reach + size * 0.5) / sp) + 1, 0, n - 1);
+		const Vector2 ab = b - a;
+		const double len2 = g_maxf(ab.length_squared(), 1e-6);
+		for (int j = j0; j <= j1; j++) {
+			const double z = -size * 0.5 + double(j) * sp;
+			for (int i = i0; i <= i1; i++) {
+				const double x = -size * 0.5 + double(i) * sp;
+				const Vector2 p = Vector2(real_t(x), real_t(z));
+				const double t = g_clampf(double((p - a).dot(ab)) / len2, 0.0, 1.0);
+				const double dist = p.distance_to(a + ab * real_t(t));
+				if (dist > reach) {
+					continue;
+				}
+				const int32_t k = j * n + i;
+				if (dist < rd[size_t(k)]) {
+					rd[size_t(k)] = float(dist);
+					if (!rd_set[size_t(k)]) {
+						rd_set[size_t(k)] = 1;
+						rd_cells.push_back(k);
+					}
+				}
+				if (!dry && dist < near_d[k]) {
+					near_d[k] = float(dist);
+					near_y[k] = float(g_lerp(wys[s - 1], wys[s], t));
+					near_w[k] = float(waterline);
+					near_e[k] = float(edge);
+				}
+				const double bh = g_lerp(bed[s - 1], bed[s], t);
+				double target;
+				if (dist < half) {
+					const double u = dist / half;
+					target = bh + depth * 0.75 * u * u;
+				} else {
+					target = bh + depth * 0.75 + (dist - half) * bank_slope;
+				}
+				if (target < h[k]) {
+					const double f = 1.0 - g_smoothstep(reach * 0.7, reach, dist);
+					const double amount = (double(h[k]) - target) * f;
+					auto found = cut.find(k);
+					if (found == cut.end()) {
+						// (`amount > float(cut.get(k, 0.0))`: a cell is entered only by a cut above nothing)
+						if (amount > 0.0) {
+							cut[k] = amount;
+							cut_cells.push_back(k);
+						}
+					} else if (amount > found->second) {
+						found->second = amount;
+					}
+				}
+			}
+		}
+	}
+	PackedInt32Array h_idx;
+	PackedFloat32Array h_val;
+	h_idx.resize(int64_t(cut_cells.size()));
+	h_val.resize(int64_t(cut_cells.size()));
+	for (size_t q = 0; q < cut_cells.size(); q++) {
+		const int32_t k = cut_cells[q];
+		h_idx.set(int64_t(q), k);
+		h_val.set(int64_t(q), float(double(h[k]) - cut[k]));
+	}
+	PackedInt32Array rd_idx;
+	PackedFloat32Array rd_val;
+	rd_idx.resize(int64_t(rd_cells.size()));
+	rd_val.resize(int64_t(rd_cells.size()));
+	for (size_t q = 0; q < rd_cells.size(); q++) {
+		rd_idx.set(int64_t(q), rd_cells[q]);
+		rd_val.set(int64_t(q), rd[size_t(rd_cells[q])]);
+	}
+	res["h_idx"] = h_idx;
+	res["h_val"] = h_val;
+	res["rd_idx"] = rd_idx;
+	res["rd_val"] = rd_val;
+	res["near_d"] = near_d_a;
+	res["near_y"] = near_y_a;
+	res["near_w"] = near_w_a;
+	res["near_e"] = near_e_a;
+	return res;
+}
+
+// VistaHeightfield._soften_river_sides: [cells, their heights after the four passes].
+Array VistaNative::river_soften(const PackedFloat32Array &p_h, int n, const PackedFloat32Array &p_near_d, const PackedFloat32Array &p_near_e) const {
+	Array res;
+	const int64_t nn = int64_t(n) * n;
+	if (n < 3 || p_h.size() < nn || p_near_d.size() < nn || p_near_e.size() < nn) {
+		return res;
+	}
+	std::vector<float> h(p_h.ptr(), p_h.ptr() + nn);
+	const float *near_d = p_near_d.ptr();
+	const float *near_e = p_near_e.ptr();
+	std::vector<int32_t> cells;
+	std::vector<float> weight;
+	for (int j = 1; j < n - 1; j++) {
+		const int row = j * n;
+		for (int i = 1; i < n - 1; i++) {
+			const int k = row + i;
+			const double d = near_d[k];
+			if (d > 1e8 || d < near_e[k]) {
+				continue;
+			}
+			cells.push_back(k);
+			weight.push_back(float(g_smoothstep(near_e[k], double(near_e[k]) + 2.5, d)));
+		}
+	}
+	PackedInt32Array idx;
+	PackedFloat32Array val;
+	if (cells.empty()) {
+		res.push_back(idx);
+		res.push_back(val);
+		return res;
+	}
+	std::vector<float> out(cells.size());
+	for (int pass_i = 0; pass_i < 4; pass_i++) {
+		for (size_t c = 0; c < cells.size(); c++) {
+			const int k = cells[c];
+			const double av = (double(h[k]) * 2.0 + double(h[k - 1]) + double(h[k + 1]) + double(h[k - n]) + double(h[k + n]) +
+					(double(h[k - n - 1]) + double(h[k - n + 1]) + double(h[k + n - 1]) + double(h[k + n + 1])) * 0.5) / 8.0;
+			out[c] = float(g_lerp(h[k], av, weight[c]));
+		}
+		for (size_t c = 0; c < cells.size(); c++) {
+			h[cells[c]] = out[c];
+		}
+	}
+	idx.resize(int64_t(cells.size()));
+	val.resize(int64_t(cells.size()));
+	memcpy(idx.ptrw(), cells.data(), cells.size() * sizeof(int32_t));
+	memcpy(val.ptrw(), out.data(), out.size() * sizeof(float));
+	res.push_back(idx);
+	res.push_back(val);
+	return res;
+}
+
+// VistaHeightfield._river_banks: [cells, their heights].
+Array VistaNative::river_banks(const PackedFloat32Array &p_h, int n, const PackedFloat32Array &p_near_d, const PackedFloat32Array &p_near_y,
+		const PackedFloat32Array &p_near_w, const PackedFloat32Array &p_near_e, double water_level) const {
+	Array res;
+	const int64_t nn = int64_t(n) * n;
+	if (p_h.size() < nn || p_near_d.size() < nn || p_near_y.size() < nn || p_near_w.size() < nn || p_near_e.size() < nn) {
+		return res;
+	}
+	const float *h = p_h.ptr();
+	const float *near_d = p_near_d.ptr();
+	const float *near_y = p_near_y.ptr();
+	const float *near_w = p_near_w.ptr();
+	const float *near_e = p_near_e.ptr();
+	std::vector<int32_t> cells;
+	std::vector<float> vals;
+	for (int64_t k = 0; k < nn; k++) {
+		const double d = near_d[k];
+		if (d > 1e8 || d < near_w[k] || d > double(near_e[k]) + 2.5) {
+			continue;
+		}
+		const double wy = near_y[k];
+		if (water_level > -999.0 && wy < water_level + 0.3) {
+			continue;
+		}
+		const double need = wy + 0.12 + (d - double(near_w[k])) * 0.3;
+		if (h[k] < need) {
+			double f = 1.0 - g_smoothstep(double(near_e[k]) + 0.5, double(near_e[k]) + 2.5, d);
+			if (water_level > -999.0) {
+				f *= g_smoothstep(water_level + 0.3, water_level + 2.2, wy);
+				f *= g_smoothstep(water_level - 1.2, water_level + 0.2, h[k]);
+			}
+			cells.push_back(int32_t(k));
+			vals.push_back(float(g_lerp(h[k], need, f)));
+		}
+	}
+	PackedInt32Array idx;
+	PackedFloat32Array val;
+	idx.resize(int64_t(cells.size()));
+	val.resize(int64_t(cells.size()));
+	if (!cells.empty()) {
+		memcpy(idx.ptrw(), cells.data(), cells.size() * sizeof(int32_t));
+		memcpy(val.ptrw(), vals.data(), vals.size() * sizeof(float));
+	}
+	res.push_back(idx);
+	res.push_back(val);
+	return res;
+}
+
+
+// ------------------------------------------------------------------ editor brushes
+// VistaHeightfield.falloff.
+static inline double brush_falloff(double d, int kind) {
+	if (d >= 1.0) {
+		return 0.0;
+	}
+	switch (kind) {
+		case 1:
+			return 1.0 - g_smoothstep(0.0, 1.0, d);
+		case 2:
+			return 1.0 - g_smoothstep(0.82, 1.0, d);
+		case 3:
+			return 1.0 - g_smoothstep(0.55, 1.0, d);
+	}
+	const double f = 1.0 - d * d;
+	return f * f;
+}
+
+// The length of a Vector2 made of two doubles, as GDScript has it (32-bit).
+static inline double brush_len(double dx, double dy) {
+	return double(Vector2(real_t(dx), real_t(dy)).length());
+}
+
+Array VistaNative::brush(const PackedFloat32Array &p_delta, const PackedFloat32Array &p_h, int p_n, double p_size, int p_mode,
+		const Vector2 &p_center, double p_radius, double p_rate, double p_flatten_to, double p_terrace_step,
+		int p_fall, bool p_square, const Ref<FastNoiseLite> &p_noise, const Ref<FastNoiseLite> &p_ridge) const {
+	Array out;
+	const int n = p_n;
+	if (n < 3 || p_h.size() != int64_t(n) * n || p_delta.size() != int64_t(n) * n) {
+		return out;
+	}
+	const double size = p_size;
+	const double sp = size / double(n - 1);
+	const double ci = (double(p_center.x) + size * 0.5) / sp;
+	const double cj = (double(p_center.y) + size * 0.5) / sp;
+	const double rc = p_radius / sp;
+	const int i0 = g_clampi(int(ci - rc) - 1, 1, n - 2);
+	const int i1 = g_clampi(int(ci + rc) + 1, 1, n - 2);
+	const int j0 = g_clampi(int(cj - rc) - 1, 1, n - 2);
+	const int j1 = g_clampi(int(cj + rc) + 1, 1, n - 2);
+	const double rate = p_rate;
+	const double rcm = g_maxf(rc, 0.001);
+	const float *dl = p_delta.ptr();
+	const float *hsrc = p_h.ptr();
+	// The heights under the brush and one cell around it, kept here as they change (the
+	// smoothing modes read the neighbours already brushed, as the GDScript does in place).
+	const int bw = i1 - i0 + 3;
+	const int bh = j1 - j0 + 3;
+	std::vector<float> hb(size_t(bw) * bh);
+	for (int j = 0; j < bh; j++) {
+		std::memcpy(&hb[size_t(j) * bw], hsrc + size_t(j0 - 1 + j) * n + (i0 - 1), sizeof(float) * bw);
+	}
+	std::vector<int32_t> idx;
+	std::vector<float> dv;
+	std::vector<float> hv;
+	idx.reserve(size_t(bw) * bh);
+	dv.reserve(size_t(bw) * bh);
+	hv.reserve(size_t(bw) * bh);
+	FastNoiseLite *noise = p_noise.ptr();
+	FastNoiseLite *ridge = p_ridge.ptr();
+	for (int j = j0; j <= j1; j++) {
+		for (int i = i0; i <= i1; i++) {
+			const double ddx = double(i) - ci;
+			const double ddy = double(j) - cj;
+			double d;
+			if (p_square) {
+				d = g_maxf(std::abs(ddx), std::abs(ddy)) / rcm;
+			} else {
+				d = brush_len(ddx, ddy) / rcm;
+			}
+			if (d >= 1.0) {
+				continue;
+			}
+			const double f = brush_falloff(d, p_fall);
+			const int k = j * n + i;
+			const size_t b = size_t(j - j0 + 1) * bw + (i - i0 + 1);
+			const double cur = hb[b];
+			double change = 0.0;
+			switch (p_mode) {
+				case 8: { // mountain
+					const double wx = -size * 0.5 + double(i) * sp;
+					const double wz = -size * 0.5 + double(j) * sp;
+					const double rd = brush_len(ddx, ddy) / rcm;
+					const double peak = UtilityFunctions::pow(g_maxf(1.0 - rd, 0.0), 1.5);
+					const double scale = g_maxf(p_radius * 0.45, 4.0);
+					const double rg = (ridge ? double(ridge->get_noise_2d(wx / scale, wz / scale)) : 0.0) * 0.5 + 0.5;
+					change = rate * 9.0 * peak * (0.45 + 0.75 * rg) * (p_fall != 0 ? f : 1.0);
+				} break;
+				case 9: { // ridge
+					const double wx = -size * 0.5 + double(i) * sp;
+					const double wz = -size * 0.5 + double(j) * sp;
+					const double rd = brush_len(ddx, ddy) / rcm;
+					const double crest = UtilityFunctions::pow(g_maxf(1.0 - rd, 0.0), 2.2);
+					const double scale = g_maxf(p_radius * 0.3, 3.0);
+					const double rg = (ridge ? double(ridge->get_noise_2d(wx / scale, wz / scale)) : 0.0) * 0.5 + 0.5;
+					change = rate * 7.0 * crest * (0.75 + 0.5 * rg);
+				} break;
+				case 10: { // valley
+					const double rd = brush_len(ddx, ddy) / rcm;
+					const double bowl = 1.0 - g_smoothstep(0.0, 1.0, rd);
+					const double avg = (double(hb[b - 1]) + double(hb[b + 1]) + double(hb[b - bw]) + double(hb[b + bw])) * 0.25;
+					change = -rate * 6.0 * bowl + (avg - cur) * g_clampf(rate * 1.5 * f, 0.0, 0.5);
+				} break;
+				case 0:
+					change = rate * 6.0 * f;
+					break;
+				case 1:
+					change = -rate * 6.0 * f;
+					break;
+				case 2: { // smooth
+					const double avg = (double(hb[b - 1]) + double(hb[b + 1]) + double(hb[b - bw]) + double(hb[b + bw])) * 0.25;
+					change = (avg - cur) * g_clampf(rate * 4.0 * f, 0.0, 1.0);
+				} break;
+				case 3:
+					change = (p_flatten_to - cur) * g_clampf(rate * 2.5 * f, 0.0, 1.0);
+					break;
+				case 4: { // roughen
+					const double hsh = UtilityFunctions::sin(double(i) * 12.9898 + double(j) * 78.233) * 43758.5453;
+					change = (hsh - std::floor(hsh) - 0.5) * rate * 3.0 * f;
+				} break;
+				case 7: { // noise
+					const double wx = -size * 0.5 + double(i) * sp;
+					const double wz = -size * 0.5 + double(j) * sp;
+					change = (noise ? double(noise->get_noise_2d(wx, wz)) : 0.0) * rate * 5.0 * f;
+				} break;
+				case 5: { // terrace
+					const double st = g_maxf(p_terrace_step, 0.25);
+					const double tgt = std::round(cur / st) * st;
+					change = (tgt - cur) * g_clampf(rate * 2.5 * f, 0.0, 1.0);
+				} break;
+				default:
+					break;
+			}
+			const float nd = float(double(dl[k]) + change);
+			const float nh = float(cur + change);
+			hb[b] = nh;
+			idx.push_back(k);
+			dv.push_back(nd);
+			hv.push_back(nh);
+		}
+	}
+	PackedInt32Array o_idx;
+	PackedFloat32Array o_d;
+	PackedFloat32Array o_h;
+	o_idx.resize(int64_t(idx.size()));
+	o_d.resize(int64_t(idx.size()));
+	o_h.resize(int64_t(idx.size()));
+	if (!idx.empty()) {
+		std::memcpy(o_idx.ptrw(), idx.data(), sizeof(int32_t) * idx.size());
+		std::memcpy(o_d.ptrw(), dv.data(), sizeof(float) * idx.size());
+		std::memcpy(o_h.ptrw(), hv.data(), sizeof(float) * idx.size());
+	}
+	out.push_back(o_idx);
+	out.push_back(o_d);
+	out.push_back(o_h);
+	return out;
+}
+
+// ------------------------------------------------------------------ the overview map
+PackedByteArray VistaNative::overview(const Dictionary &p_mk, const PackedColorArray &p_colors, double p_size, double p_wl, int p_res,
+		double p_river_half, double p_road_half) const {
+	PackedByteArray out;
+	const int m = int(p_mk["m"]);
+	const int res = p_res;
+	const PackedFloat32Array hm_a = p_mk["heights"];
+	const PackedByteArray s0_a = p_mk["splat0"];
+	const PackedByteArray s1_a = p_mk["splat1"];
+	const PackedFloat32Array dens_a = p_mk["density"];
+	const PackedFloat32Array rd_a = p_mk["river_dist"];
+	const PackedFloat32Array pd_a = p_mk["path_dist"];
+	const PackedFloat32Array road_a = p_mk.get("road_dist", PackedFloat32Array());
+	const double cell = double(p_mk["cell"]);
+	const int64_t mm = int64_t(m) * m;
+	if (m < 3 || res < 2 || p_colors.size() < 8 || hm_a.size() != mm || s0_a.size() != mm * 4 || s1_a.size() != mm * 4 ||
+			dens_a.size() != mm || rd_a.size() != mm || pd_a.size() != mm) {
+		return out;
+	}
+	const float *hm = hm_a.ptr();
+	const uint8_t *s0 = s0_a.ptr();
+	const uint8_t *s1 = s1_a.ptr();
+	const float *dens = dens_a.ptr();
+	const float *rd = rd_a.ptr();
+	const float *pd = pd_a.ptr();
+	const bool has_road = road_a.size() == mm;
+	const float *road = has_road ? road_a.ptr() : nullptr;
+	const Color *cols = p_colors.ptr();
+	out.resize(int64_t(res) * res * 3);
+	uint8_t *o = out.ptrw();
+	const double f = double(m - 1) / double(res - 1);
+	const double px_m = p_size / double(res);
+	const double wl = p_wl;
+	for (int j = 0; j < res; j++) {
+		const int mj = g_clampi(int(double(j) * f), 1, m - 2);
+		for (int i = 0; i < res; i++) {
+			const int mi = g_clampi(int(double(i) * f), 1, m - 2);
+			const int k = mj * m + mi;
+			Color c(0, 0, 0);
+			for (int q = 0; q < 4; q++) {
+				c += cols[q] * float(double(s0[k * 4 + q]) / 255.0);
+				c += cols[q + 4] * float(double(s1[k * 4 + q]) / 255.0);
+			}
+			c = c.lerp(Color(0.12, 0.24, 0.1), float(double(dens[k]) * 0.55));
+			const double dx = (double(hm[k + 1]) - double(hm[k - 1])) / (2.0 * cell);
+			const double dz = (double(hm[k + m]) - double(hm[k - m])) / (2.0 * cell);
+			const double shade = g_clampf(0.85 - (dx + dz) * 0.9, 0.35, 1.3);
+			c = c * float(shade);
+			if (wl > -999.0 && double(hm[k]) < wl) {
+				c = c.lerp(Color(0.13, 0.32, 0.45), float(g_clampf(0.55 + (wl - double(hm[k])) * 0.08, 0.0, 0.9)));
+			}
+			if (p_river_half > 0.0 && double(rd[k]) < g_maxf(p_river_half, px_m * 0.7)) {
+				c = Color(0.18, 0.4, 0.55);
+			}
+			if (has_road && double(road[k]) < g_maxf(p_road_half, px_m * 0.7)) {
+				c = Color(0.28, 0.28, 0.3);
+			} else if (double(pd[k]) < g_maxf(1.2, px_m * 0.5)) {
+				c = c.lerp(Color(0.75, 0.62, 0.42), 0.8f);
+			}
+			const size_t at = (size_t(j) * res + i) * 3;
+			o[at] = uint8_t(int(g_clampf(double(c.r), 0.0, 1.0) * 255.0));
+			o[at + 1] = uint8_t(int(g_clampf(double(c.g), 0.0, 1.0) * 255.0));
+			o[at + 2] = uint8_t(int(g_clampf(double(c.b), 0.0, 1.0) * 255.0));
+		}
+	}
+	return out;
+}
+
+// ------------------------------------------------------------------ thinned leaves
+Array VistaNative::thin_cards(const PackedVector3Array &p_v, const PackedInt32Array &p_ix, const PackedVector2Array &p_uvs, double p_keep) const {
+	PackedVector3Array v_a = p_v;
+	const int64_t nv = v_a.size();
+	const int64_t ni = p_ix.size();
+	const int32_t *ix = p_ix.ptr();
+	Vector3 *v = v_a.ptrw();
+	const bool has_uv = p_uvs.size() == nv;
+	const Vector2 *uvs = has_uv ? p_uvs.ptr() : nullptr;
+	std::vector<int32_t> nix;
+	nix.reserve(size_t(ni));
+	const double keep = p_keep;
+	const real_t grow = real_t(1.0 / std::sqrt(keep));
+	int64_t q = 0;
+	bool bad = false;
+	while (q + 6 <= ni) {
+		const int64_t b = (int64_t(ix[q]) / 4) * 4;
+		bool card = true;
+		for (int j = 0; j < 6; j++) {
+			if (ix[q + j] < b || ix[q + j] > b + 3) {
+				card = false;
+				break;
+			}
+		}
+		if (!card) {
+			nix.push_back(ix[q]);
+			nix.push_back(ix[q + 1]);
+			nix.push_back(ix[q + 2]);
+			q += 3;
+			continue;
+		}
+		if (b < 0 || b + 3 >= nv) {
+			bad = true;
+			break;
+		}
+		const int64_t h = ((b / 4) * int64_t(2654435761LL)) % 1000;
+		if (q + 12 <= ni && b + 7 < nv && double(v[b + 3].distance_squared_to(v[b + 4])) < 1e-8 &&
+				double(v[b + 2].distance_squared_to(v[b + 5])) < 1e-8) {
+			bool pair = true;
+			for (int j = 6; j < 12; j++) {
+				if (ix[q + j] < b + 4 || ix[q + j] > b + 7) {
+					pair = false;
+					break;
+				}
+			}
+			if (pair) {
+				if (double(h) < keep * 1000.0) {
+					const Vector3 foot2 = v[b + 3];
+					for (int j = 0; j < 8; j++) {
+						v[b + j] = foot2 + (v[b + j] - foot2) * grow;
+					}
+					if (has_uv) {
+						const int32_t o0 = int32_t(b);
+						const int32_t o1 = int32_t(b + 1);
+						const int32_t o2 = int32_t(b + 6);
+						const int32_t o3 = int32_t(b + 7);
+						nix.push_back(o0);
+						nix.push_back(o1);
+						nix.push_back(o2);
+						nix.push_back(o0);
+						nix.push_back(o2);
+						nix.push_back(o3);
+					} else {
+						for (int j = 0; j < 12; j++) {
+							nix.push_back(ix[q + j]);
+						}
+					}
+				}
+				q += 12;
+				continue;
+			}
+		}
+		if (double(h) < keep * 1000.0) {
+			Vector3 c = (v[b] + v[b + 1] + v[b + 2] + v[b + 3]) * real_t(0.25);
+			if (has_uv) {
+				Vector3 foot;
+				int feet = 0;
+				const double least = g_minf(g_minf(double(uvs[b].x), double(uvs[b + 1].x)), g_minf(double(uvs[b + 2].x), double(uvs[b + 3].x)));
+				for (int j = 0; j < 4; j++) {
+					if (double(uvs[b + j].x) < least + 0.002) {
+						foot += v[b + j];
+						feet += 1;
+					}
+				}
+				if (feet == 2) {
+					c = foot * real_t(0.5);
+				}
+			}
+			for (int j = 0; j < 4; j++) {
+				v[b + j] = c + (v[b + j] - c) * grow;
+			}
+			for (int j = 0; j < 6; j++) {
+				nix.push_back(ix[q + j]);
+			}
+		}
+		q += 6;
+	}
+	Array out;
+	if (bad) {
+		return out;
+	}
+	while (q < ni) {
+		nix.push_back(ix[q]);
+		q += 1;
+	}
+	PackedInt32Array o_ix;
+	o_ix.resize(int64_t(nix.size()));
+	if (!nix.empty()) {
+		std::memcpy(o_ix.ptrw(), nix.data(), sizeof(int32_t) * nix.size());
+	}
+	out.push_back(v_a);
+	out.push_back(o_ix);
+	return out;
+}
+
+
+// ------------------------------------------------------------------ a grid divided
+PackedFloat32Array VistaNative::divided(const PackedFloat32Array &p_a, double p_by) const {
+	PackedFloat32Array out;
+	const int64_t count = p_a.size();
+	out.resize(count);
+	const float *a = p_a.ptr();
+	float *o = out.ptrw();
+	for (int64_t k = 0; k < count; k++) {
+		o[k] = float(double(a[k]) / p_by);
+	}
+	return out;
 }

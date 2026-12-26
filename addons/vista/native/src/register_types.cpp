@@ -1,4 +1,5 @@
 #include "vista_native.h"
+#include "vista_patch_tracker.h"
 
 #include <gdextension_interface.h>
 #include <godot_cpp/core/class_db.hpp>
@@ -12,6 +13,7 @@ static void initialize_vista_native(ModuleInitializationLevel p_level) {
 		return;
 	}
 	GDREGISTER_CLASS(VistaNative);
+	GDREGISTER_CLASS(VistaPatchTracker);
 }
 
 static void uninitialize_vista_native(ModuleInitializationLevel p_level) {

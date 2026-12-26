@@ -36,6 +36,35 @@ static func native4() -> Object:
 	return nat if nat != null and version >= 4 else null
 
 
+## The library, when it is version 5 or later: what stands on the land (VistaScatter).
+static func native5() -> Object:
+	var nat := native()
+	return nat if nat != null and version >= 5 else null
+
+
+## The library, when it is version 6 or later: the land's first shape and fine detail, and
+## the ground maps' row passes (VistaHeightfield.generate_base, VistaMasks.compute).
+static func native6() -> Object:
+	var nat := native()
+	return nat if nat != null and version >= 6 else null
+
+
+## The library, when it is version 7 or later: the editor's brushes, the overview map and
+## the thinning of the trees' leaves.
+static func native7() -> Object:
+	var nat := native()
+	return nat if nat != null and version >= 7 else null
+
+
+## A VistaPatchTracker of the library (version 6 or later), which keeps track of the
+## patches of grass and plants in reach of a camera, or null (VistaGrassField then
+## searches for them itself).
+static func new_patch_tracker() -> Object:
+	if native() == null or version < 6 or not ClassDB.class_exists("VistaPatchTracker"):
+		return null
+	return ClassDB.instantiate("VistaPatchTracker")
+
+
 ## The VistaNative object, or null where the library is not loaded (or `enabled` is off).
 static func native() -> Object:
 	if not enabled:
@@ -63,10 +92,13 @@ static func native() -> Object:
 		return null
 	var o: Object = ClassDB.instantiate("VistaNative")
 	# (a library of another version, with other kernels: not used. Version 2 is version 3
-	# without the land past the map's edge, and version 3 is version 4 without the batches,
-	# the many points at once and the ray: GDScript does what the loaded version lacks.)
+	# without the land past the map's edge, version 3 is version 4 without the batches, the
+	# many points at once and the ray, version 4 is version 5 without what stands on the
+	# land, version 5 is version 6 without the tracker of patches in reach, and version 6
+	# is version 7 without the brushes, the overview map and the thinned leaves: GDScript
+	# does what the loaded version lacks.)
 	var v := int(o.call("version")) if o != null and o.has_method("version") else 0
-	if v < 2 or v > 4:
+	if v < 2 or v > 7:
 		status = "the library is another version"
 		return null
 	version = v

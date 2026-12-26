@@ -159,8 +159,20 @@ static func generate_base(r: Dictionary, progress: Callable = Callable(), gpu: b
 	var crad := vrad * 0.19
 
 	var sp := size / float(e - 1)
+	# (in C++ where version 6 of the native library is loaded: the same land, to the last bit)
+	var nat6 := VistaFast.native6()
+	var land_p := {}
+	if nat6:
+		land_p = {"hills": hills, "ridge": ridge, "plateau": plateau, "coastn": coastn, "curve": curve, "e": e, "size": size, "sp": sp,
+			"ox": ox, "oz": oz, "base_h": base_h, "relief": relief, "ridges": ridges, "vdepth": vdepth, "vwidth": vwidth, "bdepth": bdepth,
+			"coast": coast, "steps": steps, "mesa_h": mesa_h, "alpine": alpine, "island": island, "volcano": volcano, "crater": crater,
+			"canyon": canyon, "canyon_w": canyon_w, "vcenter": vcenter, "vrad": vrad, "crad": crad, "islands": islands}
 	# every row stands alone, so the rows are shared out between the processor's cores
 	var shape_rows := func(j0: int, j1: int) -> Array:
+		if nat6:
+			var made: Array = nat6.land_rows(land_p, j0, j1)
+			if made.size() == 1:
+				return made
 		var o := PackedFloat32Array()
 		o.resize((j1 - j0) * e)
 		for j in range(j0, j1):
@@ -247,7 +259,14 @@ static func generate_base(r: Dictionary, progress: Callable = Callable(), gpu: b
 		fn.fractal_octaves = 4
 		fn.fractal_gain = 0.5
 		var spn := size / float(n - 1)
+		var fine_p := {}
+		if nat6:
+			fine_p = {"out": out, "fn": fn, "n": n, "size": size, "spn": spn, "ox": ox, "oz": oz, "fine": fine}
 		var fine_rows := func(j0: int, j1: int) -> Array:
+			if nat6:
+				var made: Array = nat6.fine_rows(fine_p, j0, j1)
+				if made.size() == 1:
+					return made
 			var o := PackedFloat32Array()
 			o.resize((j1 - j0) * n)
 			for j in range(maxi(j0, 1), mini(j1, n - 1)):
@@ -262,8 +281,11 @@ static func generate_base(r: Dictionary, progress: Callable = Callable(), gpu: b
 		var add: PackedFloat32Array = VistaJobs.join(VistaJobs.bands(n, fine_rows), 0)
 		if progress.is_valid():
 			progress.call(0.7)
-		for k in n * n:
-			out[k] += add[k]
+		if nat6:
+			out = nat6.add_to(out, add)
+		else:
+			for k in n * n:
+				out[k] += add[k]
 
 	var seams: int = int(r.get("seam_sides", 0))
 	if seams != 0:
@@ -896,48 +918,72 @@ static func carve_rivers(h: PackedFloat32Array, n: int, size: float, lines: Arra
 				mouth_s = s
 			if mouth_s >= 0:
 				wys[s] = water_level - 0.06
-		for s in range(1, pts.size()):
-			var a := pts[s - 1]
-			var b := pts[s]
-			var i0 := clampi(int((minf(a.x, b.x) - reach + size * 0.5) / sp), 0, n - 1)
-			var i1 := clampi(int((maxf(a.x, b.x) + reach + size * 0.5) / sp) + 1, 0, n - 1)
-			var j0 := clampi(int((minf(a.y, b.y) - reach + size * 0.5) / sp), 0, n - 1)
-			var j1 := clampi(int((maxf(a.y, b.y) + reach + size * 0.5) / sp) + 1, 0, n - 1)
-			var ab := b - a
-			var len2 := maxf(ab.length_squared(), 1e-6)
-			for j in range(j0, j1 + 1):
-				var z := -size * 0.5 + j * sp
-				for i in range(i0, i1 + 1):
-					var x := -size * 0.5 + i * sp
-					var p := Vector2(x, z)
-					var t := clampf((p - a).dot(ab) / len2, 0.0, 1.0)
-					var dist := p.distance_to(a + ab * t)
-					if dist > reach:
-						continue
-					var k := j * n + i
-					if dist < river_dist[k]:
-						river_dist[k] = dist
-					if not dry and dist < near_d[k]:
-						near_d[k] = dist
-						near_y[k] = lerpf(wys[s - 1], wys[s], t)
-						near_w[k] = waterline
-						near_e[k] = edge
-					var bh := lerpf(bed[s - 1], bed[s], t)
-					var target: float
-					if dist < half:
-						var u := dist / half
-						target = bh + depth * 0.75 * u * u
-					else:
-						target = bh + depth * 0.75 + (dist - half) * bank_slope
-					if target < h[k]:
-						# blend into the original slope near the outer edge; the deepest cut of
-						# any segment wins, so the result does not depend on the drawing direction
-						var f := 1.0 - smoothstep(reach * 0.7, reach, dist)
-						var amount := (h[k] - target) * f
-						if amount > float(cut.get(k, 0.0)):
-							cut[k] = amount
-		for k in cut:
-			h[k] -= cut[k]
+		# (in C++ where version 6 of the native library is loaded: the same cut, to the last
+		# bit. It gives back the cells it changed, which are written into the grids here.)
+		var nat_r := VistaFast.native6()
+		var cut_done := false
+		if nat_r:
+			var got: Dictionary = nat_r.river_cut({"h": h, "n": n, "size": size, "pts": pts, "bed": bed, "wys": wys, "reach": reach, "half": half,
+				"depth": depth, "bank_slope": bank_slope, "waterline": waterline, "edge": edge, "dry": dry, "river_dist": river_dist,
+				"near_d": near_d, "near_y": near_y, "near_w": near_w, "near_e": near_e})
+			if got.has("h_idx"):
+				cut_done = true
+				var ri: PackedInt32Array = got.rd_idx
+				var rv: PackedFloat32Array = got.rd_val
+				for q in ri.size():
+					river_dist[ri[q]] = rv[q]
+				var hi: PackedInt32Array = got.h_idx
+				var hv: PackedFloat32Array = got.h_val
+				for q in hi.size():
+					h[hi[q]] = hv[q]
+				if not dry:
+					near_d = got.near_d
+					near_y = got.near_y
+					near_w = got.near_w
+					near_e = got.near_e
+		if not cut_done:
+			for s in range(1, pts.size()):
+				var a := pts[s - 1]
+				var b := pts[s]
+				var i0 := clampi(int((minf(a.x, b.x) - reach + size * 0.5) / sp), 0, n - 1)
+				var i1 := clampi(int((maxf(a.x, b.x) + reach + size * 0.5) / sp) + 1, 0, n - 1)
+				var j0 := clampi(int((minf(a.y, b.y) - reach + size * 0.5) / sp), 0, n - 1)
+				var j1 := clampi(int((maxf(a.y, b.y) + reach + size * 0.5) / sp) + 1, 0, n - 1)
+				var ab := b - a
+				var len2 := maxf(ab.length_squared(), 1e-6)
+				for j in range(j0, j1 + 1):
+					var z := -size * 0.5 + j * sp
+					for i in range(i0, i1 + 1):
+						var x := -size * 0.5 + i * sp
+						var p := Vector2(x, z)
+						var t := clampf((p - a).dot(ab) / len2, 0.0, 1.0)
+						var dist := p.distance_to(a + ab * t)
+						if dist > reach:
+							continue
+						var k := j * n + i
+						if dist < river_dist[k]:
+							river_dist[k] = dist
+						if not dry and dist < near_d[k]:
+							near_d[k] = dist
+							near_y[k] = lerpf(wys[s - 1], wys[s], t)
+							near_w[k] = waterline
+							near_e[k] = edge
+						var bh := lerpf(bed[s - 1], bed[s], t)
+						var target: float
+						if dist < half:
+							var u := dist / half
+							target = bh + depth * 0.75 * u * u
+						else:
+							target = bh + depth * 0.75 + (dist - half) * bank_slope
+						if target < h[k]:
+							# blend into the original slope near the outer edge; the deepest cut of
+							# any segment wins, so the result does not depend on the drawing direction
+							var f := 1.0 - smoothstep(reach * 0.7, reach, dist)
+							var amount := (h[k] - target) * f
+							if amount > float(cut.get(k, 0.0)):
+								cut[k] = amount
+			for k in cut:
+				h[k] -= cut[k]
 		if dry:
 			continue
 		var surf := PackedVector3Array()
@@ -1022,8 +1068,23 @@ static func carve_rivers(h: PackedFloat32Array, n: int, size: float, lines: Arra
 					outs.append({"at": at, "x": e.x, "z": e.z, "dx": dirv.x, "dz": dirv.y, "y": e.y, "slope": fall, "half": half, "depth": depth})
 			surfaces.append({"points": surf, "width": edge * 2.0, "steep": steep, "falls": falls, "mouth": mouth, "waterline": waterline, "out": outs})
 	if not dry:
-		_soften_river_sides(h, n, near_d, near_e)
-		_river_banks(h, n, near_d, near_y, near_w, near_e, water_level)
+		var nat_b := VistaFast.native6()
+		var soft: Array = nat_b.river_soften(h, n, near_d, near_e) if nat_b else []
+		if soft.size() == 2:
+			var si: PackedInt32Array = soft[0]
+			var sv: PackedFloat32Array = soft[1]
+			for q in si.size():
+				h[si[q]] = sv[q]
+		else:
+			_soften_river_sides(h, n, near_d, near_e)
+		var banks: Array = nat_b.river_banks(h, n, near_d, near_y, near_w, near_e, water_level) if nat_b else []
+		if banks.size() == 2:
+			var bi: PackedInt32Array = banks[0]
+			var bv: PackedFloat32Array = banks[1]
+			for q in bi.size():
+				h[bi[q]] = bv[q]
+		else:
+			_river_banks(h, n, near_d, near_y, near_w, near_e, water_level)
 	return surfaces
 
 
@@ -1399,6 +1460,21 @@ static func brush(delta: PackedFloat32Array, h: PackedFloat32Array, n: int, size
 		_brush_noise = FastNoiseLite.new()
 		_brush_noise.frequency = 1.0 / 9.0
 		_brush_noise.fractal_octaves = 4
+	var nat := VistaFast.native7()
+	if nat != null:
+		# (the same dab in C++: the cells under the brush come back and are written in)
+		_ridged(0.0, 0.0, 1.0)
+		var got: Array = nat.call("brush", delta, h, n, size, mode, center, radius, rate, flatten_to, terrace_step, fall, square,
+				_brush_noise, _ridge_noise)
+		if got.size() == 3:
+			var at: PackedInt32Array = got[0]
+			var dv: PackedFloat32Array = got[1]
+			var hv: PackedFloat32Array = got[2]
+			for q in at.size():
+				var k2 := at[q]
+				delta[k2] = dv[q]
+				h[k2] = hv[q]
+			return Rect2i(i0, j0, i1 - i0 + 1, j1 - j0 + 1)
 	for j in range(j0, j1 + 1):
 		for i in range(i0, i1 + 1):
 			var d := _tip_dist(i - ci, j - cj, rc, square)

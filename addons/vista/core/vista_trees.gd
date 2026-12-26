@@ -376,6 +376,13 @@ static func thin_cards(arrays: Array, keep: float) -> Array:
 	var uvs := PackedVector2Array()
 	if arrays[Mesh.ARRAY_TEX_UV] != null:
 		uvs = arrays[Mesh.ARRAY_TEX_UV]
+	var nat := VistaFast.native7()
+	if nat != null:
+		var got: Array = nat.call("thin_cards", v, ix, uvs, keep)
+		if got.size() == 2:
+			out[Mesh.ARRAY_VERTEX] = got[0]
+			out[Mesh.ARRAY_INDEX] = got[1]
+			return out
 	var q := 0
 	while q + 6 <= ix.size():
 		var b := (ix[q] / 4) * 4
