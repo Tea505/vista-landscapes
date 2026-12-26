@@ -1,0 +1,3 @@
+{
+	"enabled_classes": ["RandomNumberGenerator", "OS", "Engine", "FastNoiseLite", "Noise"]
+}

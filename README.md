@@ -1,0 +1,21 @@
+# Vista Landscapes
+
+A landscape addon for Godot 4.7 (Forward+): terrain, biomes, trees, plants, rocks, water, sky and weather, made and edited from a dock in the editor and drawn in the game with quality settings from Low to Ultra.
+
+Current version: 2.51.
+
+## Install
+
+1. Copy the `addons/vista` folder into your project's `addons` folder.
+2. In Godot, open **Project > Project Settings > Plugins** and enable **Vista Landscapes**.
+3. Add a `VistaLandscape` node to a scene and pick a preset in the Vista dock.
+
+The addon includes a C++ library for its heavy maths, built for Windows and Linux (x86_64). Where it cannot load, the same work is done in GDScript.
+
+## Guide
+
+The full guide and the list of changes by version are in [`addons/vista/README.md`](addons/vista/README.md).
+
+## Material from other people
+
+The photographs and scanned models in the addon are CC0, from Poly Haven and ambientCG. They are listed in [`addons/vista/THIRD_PARTY.md`](addons/vista/THIRD_PARTY.md).

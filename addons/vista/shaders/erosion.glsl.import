@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://cgg5me5oxoet1"
+path="res://.godot/imported/erosion.glsl-b0c358e00897ad0e2e038a8180cafe45.res"
+
+[deps]
+
+source_file="res://addons/vista/shaders/erosion.glsl"
+dest_files=["res://.godot/imported/erosion.glsl-b0c358e00897ad0e2e038a8180cafe45.res"]
+
+[params]
+

@@ -1,0 +1,8 @@
+# Godot
+.godot/
+*.tmp
+# what Vista writes while it is used
+vista_baked/
+vista_export/
+vista_benchmark_report.txt
+vista_debug_report.txt
