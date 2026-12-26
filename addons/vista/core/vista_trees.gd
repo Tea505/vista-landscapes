@@ -346,7 +346,7 @@ static func species_lite(sp: String, shape := 0, far := false, keep := 0.0) -> A
 	var am := ArrayMesh.new()
 	if data.bark != null:
 		var bark: Array = (data.bark as Array).duplicate()
-		var lods := _bark_lods(data.bark)
+		var lods := _lods_of(sp, shape, far)
 		var sizes: Array = lods.keys()
 		sizes.sort()
 		var rest := {}
@@ -358,7 +358,7 @@ static func species_lite(sp: String, shape := 0, far := false, keep := 0.0) -> A
 		am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, bark, [], rest, Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES)
 		am.surface_set_material(am.get_surface_count() - 1, m[0])
 	if data.leaf != null and m[1] != null:
-		am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, thin_cards(data.leaf, keep), [], {}, Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES)
+		am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _thin_of(sp, shape, far, keep), [], {}, Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES)
 		am.surface_set_material(am.get_surface_count() - 1, m[1])
 	_meshes[key] = am
 	return am
@@ -456,6 +456,80 @@ static func thin_cards(arrays: Array, keep: float) -> Array:
 	return out
 
 
+# The costly parts of the tree meshes, worked out once each and kept: the wood's lighter
+# versions (the engine's mesh simplifier) and the thinned leaves. They are plain data, so
+# the thread that builds a landscape makes them ahead (warm_for) and the main thread,
+# which used to work them all out while the landscape was put in place (a third of a
+# second on a slow computer), only hands them to the meshes.
+static var _lods := {}     # "species|shape|far" -> _bark_lods of that mesh's wood
+static var _thin := {}     # "species|shape|far|keep" -> thin_cards of that mesh's leaves
+
+
+static func _lods_of(sp: String, shape: int, far: bool) -> Dictionary:
+	var key := "%s|%d|%d" % [sp, shape, 1 if far else 0]
+	_mutex.lock()
+	var have: Variant = _lods.get(key)
+	var data: Dictionary = (_data[sp].meshes as Array)[shape * 2 + (1 if far else 0)]
+	_mutex.unlock()
+	if have != null:
+		return have
+	var lods := _bark_lods(data.bark) if data.bark != null else {}
+	_mutex.lock()
+	_lods[key] = lods
+	_mutex.unlock()
+	return lods
+
+
+static func _thin_of(sp: String, shape: int, far: bool, keep: float) -> Array:
+	var key := "%s|%d|%d|%.2f" % [sp, shape, 1 if far else 0, keep]
+	_mutex.lock()
+	var have: Variant = _thin.get(key)
+	var data: Dictionary = (_data[sp].meshes as Array)[shape * 2 + (1 if far else 0)]
+	_mutex.unlock()
+	if have != null:
+		return have
+	var thinned := thin_cards(data.leaf, keep)
+	_mutex.lock()
+	_thin[key] = thinned
+	_mutex.unlock()
+	return thinned
+
+
+## Works out, on any thread, the parts of the meshes that the trees of this scatter will
+## be shown with (see _lods_of). Call after prepare_for.
+static func warm_for(scatter: Dictionary) -> void:
+	for kind in ["conifer", "broadleaf"]:
+		var seen := {}
+		for key in scatter.get(kind, {}):
+			var arr: PackedFloat32Array = scatter[kind][key]
+			for i in range(0, arr.size(), 16):
+				seen[int(arr[i + 14] + 0.5)] = true
+		for vi in seen:
+			if halt:
+				return
+			var sp := species_of(kind, vi)
+			var shape := shape_of(vi)
+			_mutex.lock()
+			var ready := _data.has(sp)
+			var leafy := ready and (_data[sp].meshes as Array)[shape * 2].leaf != null
+			_mutex.unlock()
+			if not ready:
+				continue
+			_lods_of(sp, shape, false)
+			_lods_of(sp, shape, true)
+			if leafy:
+				_thin_of(sp, shape, false, 0.55)
+				_thin_of(sp, shape, true, 0.6)
+				_thin_of(sp, shape, true, 0.32)
+
+
+## Lets go of the thinned leaves kept for the meshes (they are in the meshes now).
+static func drop_parts() -> void:
+	_mutex.lock()
+	_thin.clear()
+	_mutex.unlock()
+
+
 ## The undergrowth bush for a preset (the shrubs).
 static func bush_for(preset: String) -> String:
 	return "dry bush" if preset in ["desert_mesa", "canyon", "volcanic"] else "bush"
@@ -476,7 +550,7 @@ static func species_mesh(sp: String, shape := 0, far := false) -> ArrayMesh:
 	# corner is read from video memory; this halves that reading. On a 30 m tree a 16-bit
 	# position is within half a millimetre.)
 	if data.bark != null:
-		am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, data.bark, [], _bark_lods(data.bark), Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES)
+		am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, data.bark, [], _lods_of(sp, shape, far), Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES)
 		am.surface_set_material(am.get_surface_count() - 1, m[0])
 	if data.leaf != null and m[1] != null:
 		am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, data.leaf, [], {}, Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES)
@@ -505,7 +579,7 @@ static func species_shadow(sp: String, shape := 0, keep := 0.0) -> ArrayMesh:
 	var am: ArrayMesh = null
 	if data.bark != null and data.leaf != null and m.size() > 2 and m[2] != null:
 		var bark: Array = data.bark
-		var leaf: Array = thin_cards(data.leaf, keep) if keep > 0.0 else data.leaf
+		var leaf: Array = _thin_of(sp, shape, true, keep) if keep > 0.0 else data.leaf
 		var bv: PackedVector3Array = bark[Mesh.ARRAY_VERTEX]
 		var lv: PackedVector3Array = leaf[Mesh.ARRAY_VERTEX]
 		var nb := bv.size()
@@ -539,7 +613,7 @@ static func species_shadow(sp: String, shape := 0, keep := 0.0) -> ArrayMesh:
 		# (the wood as in species_lite: its first lighter version, and the lighter ones
 		# after it for the engine to switch to, each with the leaves added on, which have
 		# no lighter versions)
-		var lods := _bark_lods(bark)
+		var lods := _lods_of(sp, shape, true)
 		var sizes: Array = lods.keys()
 		sizes.sort()
 		var rest := {}
@@ -724,6 +798,8 @@ static func clear_cache() -> void:
 	_mats.clear()
 	_mutex.lock()
 	_data.clear()
+	_lods.clear()
+	_thin.clear()
 	_mutex.unlock()
 
 

@@ -65,3 +65,13 @@ builds from before version 0. They say in what order things were made, nothing m
   leaf meshes). Not moved: the tree builder and its painted bark and leaves stay in
   GDScript (about 3,100 lines for a cost paid once per kind of tree, then read from the
   cache), and no exact speed-up of the patch kernel could be measured.
+- **2026-12-26** Less waiting on the main thread while a landscape is put in place. The
+  scanned plants' photographs and the ground's pictures are made ready on a worker thread
+  from the moment building starts (resized, their smaller copies made, compressed), from
+  files the engine's loading threads are asked for; the main thread only hands them to
+  the graphics card. The wood's lighter versions and the thinned leaves of the trees in
+  use are worked out on the building thread as well. On two slow cores the longest stall
+  of a loading screen is 0.45 to 0.6 s where it was 0.9 to 1.3 s. The whole build takes
+  as long as before there (about 3.4 s), both cores being busy already; not yet measured
+  on a computer with more. As they were: the list of patches made up front (0.2 s) and
+  the collision shapes of trunks and rocks.

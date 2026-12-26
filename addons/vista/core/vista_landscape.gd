@@ -1138,6 +1138,9 @@ func _start_build() -> void:
 	}
 	VistaEdge.warm()
 	VistaTextures.warm_up(recipe.ground_textures, recipe.ground_normals)
+	if scanned_plants and quality_level() >= 1 and recipe.plant_density > 0.01:
+		# (the scanned plants' photographs are got ready on a worker thread meanwhile)
+		VistaPlantScans.prepare()
 	building = true
 	progress = 0.02
 	status = "Shaping the land" if _job.need_base else "Growing the details"
@@ -1235,6 +1238,8 @@ func _worker(job: Dictionary) -> void:
 	if _leaving:
 		return
 	VistaTrees.prepare_for(sct)
+	# (and the costly parts of their meshes, so that putting the trees in place is quick)
+	VistaTrees.warm_for(sct)
 	if float(r.shrub_density) > 0.0:
 		VistaTrees.prepare(VistaTrees.bush_for(str(r.preset)))
 	if _leaving:
@@ -3068,6 +3073,7 @@ func _build_scatter() -> void:
 					(nd as Node).queue_free()
 	_standing = _standing_now
 	_standing_now = {}
+	VistaTrees.drop_parts()
 	# rocks already gathered stay gone
 	for hv in harvested:
 		VistaHarvest.hide_instance(_scatter, hv[0], hv[1])

@@ -43,6 +43,43 @@ static func finish(task: int) -> void:
 	WorkerThreadPool.wait_for_task_completion(task)
 
 
+## Asks the engine's loading threads for these files (main thread only). Returns
+## {path: the resource where it was already in memory, null where it is on its way};
+## a file that is not there is left out. Hand the answer to a worker task, which takes
+## each file with take(): a worker must not load() a file itself (every such load leaves
+## a loading record behind in the engine, reported as leaked when the game quits).
+static func request(paths: Array) -> Dictionary:
+	var have := {}
+	for p in paths:
+		if have.has(p):
+			continue
+		if ResourceLoader.has_cached(p):
+			have[p] = load(p)
+		elif ResourceLoader.exists(p) and ResourceLoader.load_threaded_request(p, "", true) == OK:
+			have[p] = null
+	return have
+
+
+## One of the files request() asked for, waited for if it is still being loaded (any
+## thread). Null if it was not asked for or did not load. `have` is request()'s answer,
+## which this keeps up to date, so one thread only may use it.
+static func take(path: String, have: Dictionary) -> Resource:
+	if not have.has(path):
+		return null
+	if have[path] != null:
+		return have[path]
+	while ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+		OS.delay_usec(500)
+	var res: Resource = null
+	if ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_LOADED:
+		res = ResourceLoader.load_threaded_get(path)
+	if res == null:
+		have.erase(path)
+	else:
+		have[path] = res
+	return res
+
+
 ## Joins one of the arrays each band returned (band results are lists of packed arrays)
 ## back into a single array.
 static func join(parts: Array, index: int) -> Variant:

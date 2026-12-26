@@ -36,7 +36,6 @@ static func _image_from(tex: Texture2D, size: int, keep_alpha_from_luma: bool) -
 	return img
 
 
-static var _warming := {}      # path -> true while a background load is under way
 static var _shared := {}       # key -> [albedo array, normal array, turn it was last used]
 static var _turn := 0
 
@@ -50,13 +49,20 @@ static func layer_path(i: int, kind: int) -> String:
 	return stem + ".webp" if ResourceLoader.exists(stem + ".webp") else stem + ".png"
 
 
+# A bundled ground picture: loaded here on the main thread (have: null), taken from the
+# loading threads on a worker.
+static func _bundled(i: int, kind: int, have: Variant) -> Texture2D:
+	if have is Dictionary:
+		# (the path was worked out on the main thread: it is the one key of this layer and kind)
+		var stem: String = DIR + LAYERS[i] + ("_albedo" if kind == 0 else "_normal")
+		for ext in [".webp", ".png"]:
+			if (have as Dictionary).has(stem + ext):
+				return VistaJobs.take(stem + ext, have) as Texture2D
+		return null
+	return _load_png(layer_path(i, kind))
+
+
 static func _load_png(path: String) -> Texture2D:
-	if _warming.has(path):
-		# asked for ahead of time: take what the loading threads made (waits if not done yet)
-		_warming.erase(path)
-		var res = ResourceLoader.load_threaded_get(path)
-		if res is Texture2D:
-			return res
 	if ResourceLoader.exists(path):
 		return load(path)
 	return null
@@ -69,30 +75,60 @@ static func _key_of(user_albedo: Array, user_normal: Array) -> String:
 ## Starts loading the bundled ground textures on the engine's loading threads, so they are
 ## ready by the time a build needs them and the editor does not freeze meanwhile.
 static func warm_up(user_albedo: Array, user_normal: Array) -> void:
-	if _shared.has(_key_of(user_albedo, user_normal)):
+	var key := _key_of(user_albedo, user_normal)
+	if _shared.has(key) or _ahead_task >= 0 or _ahead_key == key:
 		return
+	# The pictures are made ready on a worker thread (see _make_ahead), from files the
+	# engine's loading threads are asked for here (see VistaJobs.request).
+	var paths := []
 	for i in LAYERS.size():
 		for kind in 2:
 			var users: Array = user_albedo if kind == 0 else user_normal
-			if i < users.size() and users[i] is Texture2D:
-				continue
-			var path := layer_path(i, kind)
-			if _warming.has(path) or ResourceLoader.has_cached(path) or not ResourceLoader.exists(path):
-				continue
-			if ResourceLoader.load_threaded_request(path, "", true) == OK:
-				_warming[path] = true
+			if not (i < users.size() and users[i] is Texture2D):
+				paths.append(layer_path(i, kind))
+	_ahead_key = key
+	_ahead_layers = []
+	_ahead_task = WorkerThreadPool.add_task(_make_ahead.bind(user_albedo.duplicate(), user_normal.duplicate(), VistaJobs.request(paths)),
+			false, "Vista ground textures")
 
 
-## The ground texture arrays for a set of textures: [albedo, normal, each layer's mean height]. Every landscape using
-## the same set shares one pair (the tiles of a streamed world, for instance), so they are
-## made once and held on the graphics card once.
+# The ground's pictures got ready ahead of time. Making the two texture arrays means
+# resizing sixteen pictures, making their smaller copies and compressing them, a third
+# of a second on a slow computer, which used to be spent on the main thread while a
+# landscape was put in place. warm_up starts it on a worker thread when the building
+# starts; arrays_for then only hands the pictures to the graphics card.
+static var _ahead_task := -1
+static var _ahead_key := ""
+static var _ahead_layers := []
+static var _ahead_mutex := Mutex.new()
+
+
+static func _make_ahead(user_albedo: Array, user_normal: Array, have: Dictionary) -> void:
+	var made := _layer_images(user_albedo, user_normal, 1024, true, have)
+	_ahead_mutex.lock()
+	_ahead_layers = made
+	_ahead_mutex.unlock()
+
+
 static func arrays_for(user_albedo: Array, user_normal: Array) -> Array:
 	var key := _key_of(user_albedo, user_normal)
 	_turn += 1
 	if _shared.has(key):
 		_shared[key][2] = _turn
 		return [_shared[key][0], _shared[key][1], _shared[key][3]]
-	var made := build_arrays(user_albedo, user_normal)
+	var made: Array
+	if _ahead_key == key:
+		if _ahead_task >= 0:
+			VistaJobs.finish(_ahead_task)
+			_ahead_task = -1
+		_ahead_mutex.lock()
+		var layers := _ahead_layers
+		_ahead_layers = []
+		_ahead_mutex.unlock()
+		_ahead_key = ""
+		made = _arrays_of(layers) if layers.size() == 3 else build_arrays(user_albedo, user_normal)
+	else:
+		made = build_arrays(user_albedo, user_normal)
 	_shared[key] = [made[0], made[1], _turn, made[2]]
 	# keep the few sets in use; let go of the one unused for longest
 	while _shared.size() > 4:
@@ -105,6 +141,24 @@ static func arrays_for(user_albedo: Array, user_normal: Array) -> Array:
 
 
 static func build_arrays(user_albedo: Array, user_normal: Array, size: int = 1024, compress: bool = true) -> Array:
+	return _arrays_of(_layer_images(user_albedo, user_normal, size, compress))
+
+
+## [albedo array, normal array, means] of what _layer_images made.
+static func _arrays_of(layers: Array) -> Array:
+	var albs: Array[Image] = layers[0]
+	var nrms: Array[Image] = layers[1]
+	var ta := Texture2DArray.new()
+	ta.create_from_images(albs)
+	var tn := Texture2DArray.new()
+	tn.create_from_images(nrms)
+	return [ta, tn, layers[2]]
+
+
+## The pictures of the two arrays, ready to be handed to the graphics card, and each
+## layer's mean height: [albedos, normals, means]. Any thread.
+## `have`: VistaJobs.request's answer for the bundled pictures, when on a worker thread.
+static func _layer_images(user_albedo: Array, user_normal: Array, size: int = 1024, compress: bool = true, have: Variant = null) -> Array:
 	var albs: Array[Image] = []
 	var nrms: Array[Image] = []
 	for i in LAYERS.size():
@@ -115,9 +169,9 @@ static func build_arrays(user_albedo: Array, user_normal: Array, size: int = 102
 		if i < user_normal.size() and user_normal[i] is Texture2D:
 			n = _image_from(user_normal[i], size, false)
 		if a == null:
-			a = _image_from(_load_png(layer_path(i, 0)), size, false)
+			a = _image_from(_bundled(i, 0, have), size, false)
 		if n == null:
-			n = _image_from(_load_png(layer_path(i, 1)), size, false)
+			n = _image_from(_bundled(i, 1, have), size, false)
 		if a == null:
 			a = Image.create_empty(size, size, false, Image.FORMAT_RGBA8)
 			a.fill(Color(0.4, 0.4, 0.35, 0.5))
@@ -148,11 +202,7 @@ static func build_arrays(user_albedo: Array, user_normal: Array, size: int = 102
 						im2.decompress()
 						im2.generate_mipmaps()
 				break
-	var ta := Texture2DArray.new()
-	ta.create_from_images(albs)
-	var tn := Texture2DArray.new()
-	tn.create_from_images(nrms)
-	return [ta, tn, means]
+	return [albs, nrms, means]
 
 
 static func noise() -> Texture2D:

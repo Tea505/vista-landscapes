@@ -272,10 +272,87 @@ static func _read(path: String) -> Array:
 static func texture(solid: bool = false) -> Texture2DArray:
 	if _tex.has(solid):
 		return _tex[solid]
+	var ready := _made(solid)
+	var imgs: Array[Image] = ready[0] if not ready.is_empty() and ready[0] != null else _layers(solid)
+	var t := Texture2DArray.new()
+	t.create_from_images(imgs)
+	_tex[solid] = t
+	_used(solid, 0)
+	return t
+
+
+# The photographs got ready ahead of time: decoding them and mending their edges takes
+# most of a second, which used to be spent on the main thread while a landscape was put
+# in place (its loading screen stood still). prepare() starts it on a worker thread when
+# the building starts; by the time the plants are set up the pictures are there.
+static var _ready_layers := {}
+static var _ready_task := -1
+static var _ready_mutex := Mutex.new()
+
+
+## Starts getting the photographs and their normal maps ready on a worker thread. Call
+## from the main thread; calling it again while it runs, or once they are made, does nothing.
+static func prepare() -> void:
+	if _ready_task >= 0:
+		return
+	# (only those not yet on the graphics card, nor made and waiting to be put there)
+	var todo := []
+	_ready_mutex.lock()
+	for solid in [false, true]:
+		if not (_tex.has(solid) and _nrm.has(solid)) and not _ready_layers.has(solid):
+			todo.append(solid)
+	_ready_mutex.unlock()
+	if todo.is_empty():
+		return
+	# (the files are loaded by the engine's loading threads, asked from here: see
+	# VistaJobs.request)
+	var paths := []
+	for solid in todo:
+		for name in (DEBRIS_TEX if solid else TEX):
+			paths.append((DEBRIS_DIR if solid else DIR) + String(name) + ".webp")
+			paths.append((DEBRIS_DIR if solid else DIR) + String(name) + "_normal.webp")
+	_ready_task = WorkerThreadPool.add_task(_prepare_all.bind(todo, VistaJobs.request(paths)), false, "Vista plant photographs")
+
+
+static func _prepare_all(todo: Array, have: Dictionary) -> void:
+	for solid in todo:
+		var a := _layers(solid, have)
+		var b := _normal_layers(solid, have)
+		_ready_mutex.lock()
+		_ready_layers[solid] = [a, b]
+		_ready_mutex.unlock()
+
+
+## What prepare() made for these, waiting for it if it is still at work (main thread
+## only): [photographs, normal maps], or [] when it was never started.
+static func _made(solid: bool) -> Array:
+	if _ready_task >= 0:
+		VistaJobs.finish(_ready_task)
+		_ready_task = -1
+	_ready_mutex.lock()
+	var got: Array = _ready_layers.get(solid, [])
+	_ready_mutex.unlock()
+	return got
+
+
+# Lets go of the pictures prepare() made once they are on the graphics card (0: the
+# photographs, 1: their normal maps).
+static func _used(solid: bool, which: int) -> void:
+	_ready_mutex.lock()
+	if _ready_layers.has(solid):
+		var pair: Array = _ready_layers[solid]
+		pair[which] = null
+		if pair[0] == null and pair[1] == null:
+			_ready_layers.erase(solid)
+	_ready_mutex.unlock()
+
+
+## The photographs' layers, ready for a texture array (any thread).
+static func _layers(solid: bool, have: Variant = null) -> Array[Image]:
 	var px := 512 if solid else 1024
 	var imgs: Array[Image] = []
 	for name in (DEBRIS_TEX if solid else TEX):
-		var img := _image((DEBRIS_DIR if solid else DIR) + String(name) + ".webp")
+		var img := _image((DEBRIS_DIR if solid else DIR) + String(name) + ".webp", have)
 		if img == null:
 			img = Image.create(px, px, false, Image.FORMAT_RGBA8)
 		img.convert(Image.FORMAT_RGBA8)
@@ -285,10 +362,7 @@ static func texture(solid: bool = false) -> Texture2DArray:
 			img.fix_alpha_edges()
 		img.generate_mipmaps()
 		imgs.append(img)
-	var t := Texture2DArray.new()
-	t.create_from_images(imgs)
-	_tex[solid] = t
-	return t
+	return imgs
 
 
 ## The normal maps that came with the photographs, in the same order (512 px, red and
@@ -296,9 +370,20 @@ static func texture(solid: bool = false) -> Texture2DArray:
 static func normals(solid: bool = false) -> Texture2DArray:
 	if _nrm.has(solid):
 		return _nrm[solid]
+	var ready := _made(solid)
+	var imgs: Array[Image] = ready[1] if not ready.is_empty() and ready[1] != null else _normal_layers(solid)
+	var t := Texture2DArray.new()
+	t.create_from_images(imgs)
+	_nrm[solid] = t
+	_used(solid, 1)
+	return t
+
+
+## The normal maps' layers, ready for a texture array (any thread).
+static func _normal_layers(solid: bool, have: Variant = null) -> Array[Image]:
 	var imgs: Array[Image] = []
 	for name in (DEBRIS_TEX if solid else TEX):
-		var img := _image((DEBRIS_DIR if solid else DIR) + String(name) + "_normal.webp")
+		var img := _image((DEBRIS_DIR if solid else DIR) + String(name) + "_normal.webp", have)
 		if img == null:
 			img = Image.create(512, 512, false, Image.FORMAT_RGB8)
 			img.fill(Color(0.5, 0.5, 1.0))
@@ -308,16 +393,17 @@ static func normals(solid: bool = false) -> Texture2DArray:
 		img.convert(Image.FORMAT_RG8)
 		img.generate_mipmaps()
 		imgs.append(img)
-	var t := Texture2DArray.new()
-	t.create_from_images(imgs)
-	_nrm[solid] = t
-	return t
+	return imgs
 
 
-static func _image(path: String) -> Image:
-	if not ResourceLoader.exists(path):
-		return null
-	var tex := ResourceLoader.load(path) as Texture2D
+# `have`: what VistaJobs.request answered, when this runs on a worker thread (the file
+# is then taken from the loading threads); null on the main thread, which loads it.
+static func _image(path: String, have: Variant = null) -> Image:
+	var tex: Texture2D = null
+	if have is Dictionary:
+		tex = VistaJobs.take(path, have) as Texture2D
+	elif ResourceLoader.exists(path):
+		tex = ResourceLoader.load(path) as Texture2D
 	if tex == null:
 		return null
 	var img := tex.get_image()
