@@ -4,6 +4,14 @@ A landscape addon for Godot 4.7 (Forward+): terrain, biomes, trees, plants, rock
 
 Current version: 0. The number goes up only for a major change; what changed in between is in [`addons/vista/CHANGELOG.md`](addons/vista/CHANGELOG.md).
 
+![A forest from the demo](docs/forest.jpg)
+
+| Verdant spires | Salt mirror |
+|---|---|
+| ![Verdant spires](docs/verdant_spires.jpg) | ![Salt mirror](docs/salt_mirror.jpg) |
+
+Renders of the demo and of two of the invented biomes at High quality.
+
 ## Install
 
 1. Copy the `addons/vista` folder into your project's `addons` folder.
