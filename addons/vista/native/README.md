@@ -54,15 +54,11 @@ godot --headless --path <that project> -s addons/vista/native/check.gd     # exi
 `.github/workflows/native.yml` does both on GitHub whenever this folder changes: it
 builds the debug and release libraries for Linux, Windows (cross-compiled with MinGW, as
 the ones kept here) and macOS (universal), keeps them with the run for download, and runs
-`check.gd` and `compare.gd` with Godot 4.7 on a Linux, a Windows and a macOS machine. The macOS library is
-not kept in this folder yet: take it from a run's downloads, put it in `bin/` and add
+`check.gd` and `compare.gd` with Godot 4.7 on a Linux, a Windows and a macOS machine.
 
-```
-macos.debug = "res://addons/vista/native/bin/libvista_native.macos.template_debug.universal.dylib"
-macos.release = "res://addons/vista/native/bin/libvista_native.macos.template_release.universal.dylib"
-```
-
-to `vista_native.gdextension`.
+The six libraries in `bin/` (Windows, Linux, and macOS for Intel and Apple Silicon in one
+file) are the very files a run of that workflow built and checked. `release.yml` does the
+same and attaches the addon as a zip to a GitHub release.
 
 Placing draws its random numbers from the engine's own RandomNumberGenerator in the order
 the GDScript draws them (GDScript works out a call's arguments before the value the call
@@ -71,7 +67,7 @@ the height's number is drawn first). Rotations about an axis and between two dir
 are made by the engine's own constructors, fetched through the GDExtension interface, so
 their sines and cosines are the engine's on every platform.
 
-Built for Windows and Linux (x86_64) against Godot 4.7.0, so it loads in any Godot 4.7 (a library built for a later patch release refuses to load in an earlier one). For another platform (macOS, ARM):
+Built for Windows and Linux (x86_64) and macOS (Intel and Apple Silicon) against Godot 4.7.0, so it loads in any Godot 4.7 (a library built for a later patch release refuses to load in an earlier one). For another platform (ARM Linux or Windows, say), or to build it yourself:
 
 ```
 git clone https://github.com/godotengine/godot-cpp      # next to this folder's copy

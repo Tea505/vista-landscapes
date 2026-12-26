@@ -120,3 +120,8 @@ quoted in the guide or in the code; where an entry below names one, it is such a
   reported as an error. That is how the uncompressed ground was found. Windows and macOS
   exports have not been tried.
 - **2026-12-26** Three more invented biomes: Salt mirror, Storm reach and Verdant spires.
+- **2026-12-26** The native library for macOS (Intel and Apple Silicon in one file) is in
+  the addon, and all six libraries (Windows, Linux, macOS; debug and release) are now the
+  very files a run on GitHub built and then checked on a machine of each system, with
+  the quick check and the full comparison. `release.yml` makes a release from such a run:
+  the addon as a zip with the three systems' libraries.

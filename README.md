@@ -18,7 +18,9 @@ Renders of the demo and of two of the invented biomes at High quality.
 2. In Godot, open **Project > Project Settings > Plugins** and enable **Vista Landscapes**.
 3. Add a `VistaLandscape` node to a scene and pick a preset in the Vista dock.
 
-The addon includes a C++ library for its heavy maths, built for Windows and Linux (x86_64). Where it cannot load, the same work is done in GDScript.
+The addon includes a C++ library for its heavy maths, built for Windows, Linux (x86_64) and macOS (Intel and Apple Silicon). Where it cannot load, the same work is done in GDScript and gives the same landscape.
+
+A zip of the addon is attached to each [release](https://github.com/Tea505/vista-landscapes/releases).
 
 ## Guide
 

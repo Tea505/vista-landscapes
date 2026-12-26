@@ -6,7 +6,7 @@ extends RefCounted
 ## Building a landscape's heaviest grid maths (the erosion, the distance fields and the blurs
 ## of the zones, the grass patches), and since version 4 of the library heights and normals
 ## for many points at once and the ray against the ground, runs in C++ when the VistaNative library could be loaded
-## for this platform (Windows and Linux, 64-bit), and in GDScript otherwise. Both give the
+## for this platform (Windows, Linux and macOS, 64-bit), and in GDScript otherwise. Both give the
 ## same numbers to the last bit, so a map is the same either way; the library only makes it
 ## quicker.
 
