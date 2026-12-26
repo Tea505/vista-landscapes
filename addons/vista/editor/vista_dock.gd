@@ -669,7 +669,7 @@ func _build_ui() -> void:
 	add_child(_more_row)
 	_tabs.tab_changed.connect(func(_t): _set_tool(""))
 	var foot := Label.new()
-	foot.text = "Vista Landscapes %s  ·  F3 in the game for the debug overlay" % VistaStyle.VERSION
+	foot.text = "Vista Landscapes v%s (%s)  ·  F3 in the game for the debug overlay" % [VistaStyle.VERSION, VistaStyle.BUILD]
 	foot.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	foot.add_theme_font_size_override("font_size", 11)
 	foot.add_theme_color_override("font_color", VistaStyle.text_muted())

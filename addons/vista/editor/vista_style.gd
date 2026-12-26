@@ -7,7 +7,10 @@ extends RefCounted
 
 const ACCENT := Color(0.29, 0.80, 0.62)
 const ACCENT_2 := Color(0.98, 0.76, 0.33)
-const VERSION := "2.51"
+const VERSION := "0"
+## The version number moves only for a major change, so the day of the build tells two
+## builds of one version apart (in the dock and in the benchmark's report and history).
+const BUILD := "2026-12-26"
 
 static var base := Color(0.13, 0.15, 0.18)
 static var dark := true

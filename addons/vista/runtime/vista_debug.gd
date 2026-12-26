@@ -700,7 +700,7 @@ func _benchmark_when_ready(quit_after: bool) -> void:
 func _save_benchmark_report(lap: PackedStringArray, held: int) -> String:
 	var L := PackedStringArray()
 	var vp := get_viewport()
-	L.append("VISTA BENCHMARK REPORT  %s  ·  Vista %s" % [Time.get_datetime_string_from_system(), VistaStyle.VERSION])
+	L.append("VISTA BENCHMARK REPORT  %s  ·  Vista %s, build %s" % [Time.get_datetime_string_from_system(), VistaStyle.VERSION, VistaStyle.BUILD])
 	L.append("card: %s  ·  %s  ·  API %s  ·  %s" % [RenderingServer.get_video_adapter_name(), RenderingServer.get_video_adapter_vendor(),
 		RenderingServer.get_video_adapter_api_version(), ProjectSettings.get_setting("rendering/renderer/rendering_method", "?")])
 	L.append("engine %s  ·  window %s  ·  3D scale %.2f mode %d%s  ·  msaa %d  ·  screen-space aa %d  ·  taa %s  ·  %s" % [Engine.get_version_info().string,

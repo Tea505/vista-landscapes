@@ -387,7 +387,7 @@ func _sum_up() -> Dictionary:
 	var rec: Variant = land.get("recipe") if land else null
 	return {
 		"when": Time.get_datetime_string_from_system(),
-		"version": VistaStyle.VERSION,
+		"version": "%s (%s)" % [VistaStyle.VERSION, VistaStyle.BUILD],
 		"map": str(rec.get("biome_name")) if rec and str(rec.get("biome_name")) != "" else (str(rec.get("preset")) if rec else "?"),
 		"size_m": int(land.get("size")) if land else 0,
 		"quality": int(rec.get("quality")) if rec else -1,
