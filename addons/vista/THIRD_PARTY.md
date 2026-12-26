@@ -20,6 +20,12 @@ The pictures were cut, recoloured and resized for Vista; they are not the origin
 The scanned models are the simplified copies made for the Astra project (a few hundred to
 a few thousand triangles each), sized, seated and shaded again for Vista; which Poly
 Haven asset each came from is as that project recorded it.
-The C++ library in `native/` is built with godot-cpp (MIT licence, https://github.com/godotengine/godot-cpp).
+The C++ library in `native/` is built with godot-cpp (https://github.com/godotengine/godot-cpp),
+which is under the MIT licence: Copyright (c) 2017-present Godot Engine contributors. The
+Windows library also holds the GCC and MinGW-w64 runtime libraries it was linked with
+(the GCC Runtime Library Exception and the MinGW-w64 runtime licence allow that).
+
+Everything else in the addon is under the MIT licence in `LICENSE.md`. The CC0 material
+listed here stays CC0.
 
 The rock formations in `art/rocks` (arch_a, overhang_a, cave_a) were modelled for the Astra project and are the project owner's own work.

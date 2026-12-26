@@ -16,6 +16,10 @@ The addon includes a C++ library for its heavy maths, built for Windows and Linu
 
 The full guide is in [`addons/vista/README.md`](addons/vista/README.md).
 
+## Licence
+
+MIT: see [`LICENSE`](LICENSE). A copy travels with the addon as `addons/vista/LICENSE.md`.
+
 ## Material from other people
 
-The photographs and scanned models in the addon are CC0, from Poly Haven and ambientCG. They are listed in [`addons/vista/THIRD_PARTY.md`](addons/vista/THIRD_PARTY.md).
+The photographs and scanned models in the addon are CC0, from Poly Haven and ambientCG. They are listed in [`addons/vista/THIRD_PARTY.md`](addons/vista/THIRD_PARTY.md). That material stays CC0. The C++ library is built with godot-cpp (MIT).
