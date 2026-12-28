@@ -438,11 +438,12 @@ func benchmark() -> String:
 	_quiet = false
 	_vista_lines = vista_lines()
 	var saved := _save_benchmark_report(lap, held)
-	if is_instance_valid(b):
-		b.end()
 	# --vista-shots: pictures of the game as it is drawn here, three places on the lap
+	# (while the benchmark's camera is still there)
 	if "--vista-shots" in OS.get_cmdline_user_args() and is_instance_valid(b):
 		await _save_shots(b)
+	if is_instance_valid(b):
+		b.end()
 	light_back.call()
 	_toast_msg("%s\nReport saved: %s" % [VistaBenchmark.line(r), saved])
 	_toast_t = 14.0
@@ -1658,7 +1659,7 @@ func measure_parts() -> void:
 	if not gpu_ok:
 		L.append("  (this graphics driver gives no GPU times: whole frame times are compared instead)")
 	if not alt_rows.is_empty():
-		L.append("What other settings would change (none was kept; cpu and draws are the change each would make):")
+		L.append("What other settings would change (none was kept; cpu and draws are the change each would make; each row is one short measurement, so read less than about 0.3 ms as nothing and confirm a change with a lap):")
 		for r in alt_rows:
 			var d: float = r[mi]
 			L.append("  %-46s %s %s %4.1f ms   cpu %+5.1f ms   %+5d draws" % [r[0], "gpu" if gpu_ok else "frame", "saves" if d >= 0.0 else "costs", absf(d),

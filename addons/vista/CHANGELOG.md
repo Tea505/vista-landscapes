@@ -150,3 +150,13 @@ quoted in the guide or in the code; where an entry below names one, it is such a
   for Linux and for Windows, runs it, and checks that the library kept in the repository
   loads in the exported game, that a landscape is built and that the ground's textures
   stay compressed.
+- **2026-12-28** Tried and taken back: a tree's full mesh within 12 m of the camera on
+  Ultra where it is 18 m. The benchmark's price row gave 0.5 ms of a frame for it on an
+  RTX 3080 Ti at 2560x1440; the lap came out the same (7.73 ms against 7.75, 128.5 fps
+  against 128.2). The price rows are single short measurements and swing by about
+  0.3 ms from run to run, which the report now says. Two laps of the same build in one
+  session agree to 0.3%; laps two days apart differed by 4% (133.6 and 128.2 fps).
+- **2026-12-28** `--vista-shots` saved only its first picture, and that one from the
+  player's camera: the lap's camera had been let go first. It now saves all three from
+  the lap. The pictures in the repository's README are such pictures, taken on Ultra on
+  an RTX 3080 Ti.

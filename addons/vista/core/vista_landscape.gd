@@ -3175,6 +3175,9 @@ func _build_tree_lod(kind: String, per: Dictionary, setup: Dictionary, bill: boo
 		# (Ultra used to throw every close-up tree's shadow with its full mesh, out to 120 m:
 		# more triangles in the shadow maps than in the picture. Past 60 m the shadow map
 		# cannot show the difference between the full tree and the lighter one.)
+		# (Ultra: 18 m. 12 m was tried: the benchmark's price row promised 0.5 ms of a
+		# frame on an RTX 3080 Ti at 1440p, and the lap came out the same, 7.73 ms against
+		# 7.75. Few trees stand between 12 and 18 m of the camera.)
 		lod.proxy_from = [20.0, 22.0, 24.0, 18.0][quality_level()]
 		# Ultra: middle-distance trees further than this throw no shadow of their own (the
 		# ground's hill shadows go on past it); in the last shadow step a tree's shadow is a
