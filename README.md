@@ -26,7 +26,8 @@ In the editor: tools down the left of the 3D view, their settings along its bott
 
 The addon includes a C++ library for its heavy maths, built for Windows, Linux (x86_64) and macOS (Intel and Apple Silicon). Where it cannot load, the same work is done in GDScript and gives the same landscape.
 
-A zip of the addon is attached to each [release](https://github.com/Tea505/vista-landscapes/releases).
+A zip of the addon will be attached to each [release](https://github.com/Tea505/vista-landscapes/releases).
+For now this project is still in its experimental phase.
 
 ## Guide
 
