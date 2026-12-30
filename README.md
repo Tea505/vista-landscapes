@@ -2,8 +2,6 @@
 
 A landscape addon for Godot 4.7 (Forward+): terrain, biomes, trees, plants, rocks, water, sky and weather, made and edited from a dock in the editor and drawn in the game with quality settings from Low to Ultra.
 
-Current version: 0. The number goes up only for a major change; what changed in between is in [`addons/vista/CHANGELOG.md`](addons/vista/CHANGELOG.md).
-
 ![The demo's forest on Ultra](docs/forest.jpg)
 
 ![The demo's forest on Ultra, another place](docs/forest_2.jpg)
