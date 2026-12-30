@@ -51,17 +51,27 @@ func _draw_map() -> void:
 	var r := Rect2(Vector2.ZERO, _view.size)
 	var frame := VistaUi.glass(10, 0.6, 6)
 	_view.draw_style_box(frame, r.grow(6))
-	_view.draw_texture_rect(_tex, r, false, Color(1, 1, 1, 0.94))
+	var sz: float = info.size
+	# (the part of the map that is shown: all of it, or a level's own square)
+	var view: Rect2 = info.get("view", Rect2(-sz * 0.5, -sz * 0.5, sz, sz))
+	var ts := Vector2(_tex.get_size())
+	_view.draw_texture_rect_region(_tex, r, Rect2((view.position + Vector2(sz, sz) * 0.5) / sz * ts, view.size / sz * ts), Color(1, 1, 1, 0.94))
 	_view.draw_rect(r, Color(1, 1, 1, 0.12), false, 1.0)
+	var line: PackedVector2Array = info.get("outline", PackedVector2Array())
+	if line.size() >= 2:
+		var px := PackedVector2Array()
+		px.resize(line.size())
+		for q in line.size():
+			px[q] = ((line[q] - view.position) / view.size * r.size).clamp(Vector2.ZERO, r.size)
+		_view.draw_multiline(px, Color(VistaUi.GOLD, 0.85), 1.5)
 	var basis_inv: Basis = (info.basis as Basis).inverse()
 	var lp: Vector3 = basis_inv * (player.global_position - (info.center as Vector3))
-	var sz: float = info.size
-	var p := Vector2((lp.x / sz + 0.5) * r.size.x, (lp.z / sz + 0.5) * r.size.y)
+	var p := (Vector2(lp.x, lp.z) - view.position) / view.size * r.size
 	# named places
 	if source.has_method("get_places"):
 		for pl in source.get_places():
 			var pv: Vector3 = basis_inv * ((pl.position as Vector3) - (info.center as Vector3))
-			var q := Vector2((pv.x / sz + 0.5) * r.size.x, (pv.z / sz + 0.5) * r.size.y)
+			var q := (Vector2(pv.x, pv.z) - view.position) / view.size * r.size
 			if not r.has_point(q):
 				continue
 			var col: Color = VistaLandscape.PLACE_COLORS[clampi(int(pl.icon), 0, VistaLandscape.PLACE_COLORS.size() - 1)]

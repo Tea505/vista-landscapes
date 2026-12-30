@@ -563,10 +563,15 @@ func prebuild(threads := 1, budget_mb := 600.0) -> int:
 	var hf: float = src.size * 0.5 + float(src.get("reach", 0.0)) + 4.0
 	# (a first guess from the lattices alone: one clump is 64 bytes, and about a third of
 	# the lattice points of a map grow something)
+	# (never more than that third: where the map says how much of its ground is grass, a
+	# wood or a desert is guessed at what it grows, with a margin, and not as a meadow)
+	var grassy: float = clampf(float(src.get("grass_mean", 0.6)) * 1.3 + 0.03, 0.05, 0.6)
 	var guess := 0.0
 	for L in layers:
-		guess += pow(hf * 2.0 / float(L.step), 2.0) * 64.0 * (0.6 if int(L.kind) == 0 else 0.12)
-	if guess / 1048576.0 > budget_mb:
+		guess += pow(hf * 2.0 / float(L.step), 2.0) * 64.0 * (grassy if int(L.kind) == 0 else 0.12)
+	# (with a play area laid over the map, only its share of the map grows anything)
+	var grows: float = float(src.get("grow_share", 1.0))
+	if guess * grows / 1048576.0 > budget_mb:
 		return 0
 	keep_all = true
 	_max_running = maxi(threads, 1)
@@ -593,6 +598,9 @@ func prebuild(threads := 1, budget_mb := 600.0) -> int:
 		var lists: Array = tr.call("list_all", spec, hf, mhf, MARGIN, all_native)
 		if lists.size() == 2:
 			var own: PackedInt32Array = lists[0]
+			if grows < 0.999:
+				own = _grown_only(own)
+				lists[1] = _grown_only(lists[1])
 			_ahead = own + (lists[1] as PackedInt32Array)
 			_ahead_i = 0
 			_ahead_core = own.size() / 3
@@ -616,6 +624,8 @@ func prebuild(threads := 1, budget_mb := 600.0) -> int:
 				var key := "%d|%d|%d" % [li, cx, cz]
 				if _chunks.has(key):
 					continue
+				if grows < 0.999 and _all_bare(cs, cx, cz):
+					continue
 				_token += 1
 				# (a patch that reaches past the map's edge is worked out in GDScript with the
 				# land beyond, a hundred times slower than the rest: those follow in the
@@ -634,6 +644,43 @@ func prebuild(threads := 1, budget_mb := 600.0) -> int:
 	_queue.append_array(later)
 	core_left = made
 	return made
+
+
+# Whether nothing can grow anywhere in a patch: every point of the map of cut-away and
+# bare ground (the source's "holes") that the patch touches is marked. Such patches are
+# never listed up front (a level that is a strip of a large map: most of them).
+func _all_bare(cs: float, cx: int, cz: int) -> bool:
+	var holes: PackedByteArray = src.get("holes", PackedByteArray())
+	var hm: int = src.get("hole_m", 0)
+	if hm < 2 or holes.size() != hm * hm:
+		return false
+	var size: float = src.size
+	var step := size / float(hm - 1)
+	var x0 := cx * cs
+	var z0 := cz * cs
+	# (past the map's edge the nearest point of the map stands for the land beyond)
+	var i0 := clampi(floori((x0 + size * 0.5) / step) - 1, 0, hm - 1)
+	var i1 := clampi(ceili((x0 + cs + size * 0.5) / step) + 1, 0, hm - 1)
+	var j0 := clampi(floori((z0 + size * 0.5) / step) - 1, 0, hm - 1)
+	var j1 := clampi(ceili((z0 + cs + size * 0.5) / step) + 1, 0, hm - 1)
+	for j in range(j0, j1 + 1):
+		for i in range(i0, i1 + 1):
+			if holes[j * hm + i] == 0:
+				return false
+	return true
+
+
+# A list of patches (layer, x, z each) without those in which nothing can grow.
+func _grown_only(list: PackedInt32Array) -> PackedInt32Array:
+	var out := PackedInt32Array()
+	for q in list.size() / 3:
+		var li := list[q * 3]
+		if _all_bare(float(layers[li].size), list[q * 3 + 1], list[q * 3 + 2]):
+			continue
+		out.append(li)
+		out.append(list[q * 3 + 1])
+		out.append(list[q * 3 + 2])
+	return out
 
 
 ## How much memory the kept clumps take, in megabytes.

@@ -1,7 +1,8 @@
 class_name VistaBenchmark
 extends Node3D
 ## A fixed walk over the landscape that measures the frame rate the same way every time:
-## one lap of a circle around the map's middle at eye height, the frame rate uncapped. The
+## one lap of a circle around the map's middle (around the start, on a map with a play
+## area) at eye height, the frame rate uncapped. The
 ## result is a line added to user://vista_benchmark.csv (average, the slowest 1% and 0.1%
 ## of frames, the worst frame, hitches), so two versions or two settings can be compared
 ## by numbers instead of by one screenshot.
@@ -30,6 +31,7 @@ var _was_cam: Camera3D
 var _t := 0.0
 var _lap := 0.0
 var _radius := 60.0
+var _middle := Vector3.ZERO
 var _frames := PackedFloat32Array()
 var _last_usec := 0
 var _tris := 0.0
@@ -65,6 +67,13 @@ func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	var size := float(land.get("size")) if land and land.get("size") != null else 512.0
 	_radius = clampf(size * 0.3, 24.0, 160.0)
+	# (a level laid over the map: the lap goes round where the player starts, and stays in
+	# the level where it can, for that is the ground the game is played on)
+	var area: Variant = land.get("play_area") if land else null
+	if area != null and land.has_method("spawn_point"):
+		var sp: Vector3 = land.call("spawn_point")
+		_middle = Vector3(sp.x, 0.0, sp.z)
+		_radius = clampf(float(area.call("depth", sp.x, sp.z)) * 0.9, 24.0, 160.0)
 	_lap = minf(TAU * _radius / SPEED, LONGEST)
 	_was_cam = get_viewport().get_camera_3d()
 	_cam = Camera3D.new()
@@ -92,8 +101,8 @@ func _ready() -> void:
 
 func _place(along: float) -> void:
 	var a := along / maxf(_radius, 1.0)
-	var p := Vector3(cos(a) * _radius, 0.0, sin(a) * _radius)
-	var ahead := Vector3(cos(a + 0.12) * _radius, 0.0, sin(a + 0.12) * _radius)
+	var p := _middle + Vector3(cos(a) * _radius, 0.0, sin(a) * _radius)
+	var ahead := _middle + Vector3(cos(a + 0.12) * _radius, 0.0, sin(a + 0.12) * _radius)
 	if land and land.has_method("height_at"):
 		p.y = float(land.call("height_at", p.x, p.z))
 		ahead.y = float(land.call("height_at", ahead.x, ahead.z))

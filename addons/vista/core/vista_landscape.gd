@@ -91,6 +91,8 @@ var spawn_walker_in_game: bool:
 		map_boundary = v
 		if is_inside_tree() and _collision:
 			_place_boundary(_collision)
+## Draws the play area's edge on the ground in the game as well (it is always drawn in the editor).
+@export var show_play_area_in_game := false
 ## In the game, keeps the frame rate at or above this many frames a second by drawing the
 ## 3D picture at a lower resolution where the view is heavy (scaled up to the screen with
 ## FSR, see hold_upscaler), and back at full resolution where it is light. The lights, shadows and effects
@@ -1113,6 +1115,9 @@ func _start_build() -> void:
 		zone_paint = PackedByteArray()
 	snap["zone_paint"] = zone_paint.compress(FileAccess.COMPRESSION_ZSTD) if zone_paint.size() == m * m else PackedByteArray()
 	snap["zone_paint_res"] = m if zone_paint.size() == m * m else 0
+	# (the ground pads of the scene: where buildings stand, the land is levelled and cleared)
+	snap["pads"] = VistaGroundPad.collect(self)
+	_pads_key = hash(snap["pads"])
 	# everything that shapes the ground, the water and the zones, as one number: while it
 	# stays the same, a rebuild only has to place the details again
 	var ground_parts := [key, hash(sculpt)]
@@ -1152,6 +1157,18 @@ func _start_build() -> void:
 
 func _set_progress(f: float) -> void:
 	progress = f
+
+
+var _pads_key := hash([])
+
+
+## A VistaGroundPad of this scene was added, moved, changed or taken away: the land under
+## it is shaped again (nothing happens when the pads are as the last build read them).
+func pads_changed() -> void:
+	if recipe == null or not is_inside_tree() or _leaving:
+		return
+	if hash(VistaGroundPad.collect(self)) != _pads_key:
+		request_rebuild(1)
 
 
 func _worker(job: Dictionary) -> void:
@@ -1220,6 +1237,33 @@ func _worker(job: Dictionary) -> void:
 	var tunnel_holes := VistaTunnels.holes(tunnels, h, nn, sz, int(mk.m))
 	r["_tunnel_holes"] = VistaTunnels.keep_clear(tunnels, tunnel_holes, sz, int(mk.m))
 	var sct := VistaScatter.compute(r, h, nn, mk)
+	# a level laid over the map, and the pads buildings stand on: nothing is put outside
+	# the one (and its margins) or on the others
+	var area := VistaPlayArea.of(r)
+	var clear_pads: Array = r.get("pads", [])
+	var bare := PackedByteArray()
+	var bare_m := 0
+	if area != null or not clear_pads.is_empty():
+		VistaPlayArea.thin(sct, area, float(r.get("play_area_margin", 60.0)), float(r.get("play_area_trees", 600.0)), clear_pads, sz)
+		bare_m = VistaPlayArea.bare_res(sz)
+		bare = VistaPlayArea.bare(area, float(r.get("play_area_margin", 60.0)), clear_pads, sz, bare_m)
+	# how much of the ground that can grow anything is grass (for the guess of what making
+	# all of it up front would take): every third cell of the grass map, bare ground left out
+	var grass_mean := 0.6
+	var gmask: PackedFloat32Array = mk.get("grass", PackedFloat32Array())
+	var gm_m := int(mk.m)
+	if gmask.size() == gm_m * gm_m:
+		var gsum := 0.0
+		var gcount := 0
+		for gj in range(0, gm_m, 3):
+			var brow := clampi(roundi(float(gj) / (gm_m - 1) * (bare_m - 1)), 0, maxi(bare_m - 1, 0)) * bare_m
+			for gi in range(0, gm_m, 3):
+				if bare_m > 1 and bare[brow + clampi(roundi(float(gi) / (gm_m - 1) * (bare_m - 1)), 0, bare_m - 1)] != 0:
+					continue
+				gsum += gmask[gj * gm_m + gi]
+				gcount += 1
+		if gcount > 0:
+			grass_mean = gsum / gcount
 	# what stands past the map's edge, so that the edge is not a line
 	var beyond := {}
 	var edge := VistaEdge.new()
@@ -1256,7 +1300,7 @@ func _worker(job: Dictionary) -> void:
 	job["result"] = {
 		"n": nn, "size": sz, "base": b, "heights": h, "masks": mk, "scatter": sct, "outskirts": beyond, "edge": edge.shape(),
 		"surfaces": surfaces, "water_level": wl, "ranges": ranges, "roads": road_list, "overview": ov, "ponds": pond_list,
-		"occluder": occl, "tunnels": tunnels, "tunnel_holes": tunnel_holes,
+		"occluder": occl, "tunnels": tunnels, "tunnel_holes": tunnel_holes, "play_area": area, "bare": bare, "bare_m": bare_m, "grass_mean": grass_mean,
 	}
 
 
@@ -1275,9 +1319,12 @@ func _shape_ground(job: Dictionary, b: PackedFloat32Array, nn: int, times: Dicti
 	if sc.size() == nn * nn:
 		for k in nn * nn:
 			h[k] += sc[k]
+	var pads: Array = r.get("pads", [])
+	VistaGroundPad.level(h, nn, sz, pads)
 	var rdist := PackedFloat32Array(); rdist.resize(nn * nn); rdist.fill(1e9)
 	var pdist := PackedFloat32Array(); pdist.resize(nn * nn); pdist.fill(1e9)
 	VistaHeightfield.flatten_paths(h, nn, sz, r.paths, float(r.path_width), pdist)
+	VistaGroundPad.surface(pdist, nn, sz, pads, float(r.path_width) * 0.5)
 	var road_d := PackedFloat32Array(); road_d.resize(nn * nn); road_d.fill(1e9)
 	var road_list := VistaHeightfield.build_roads(h, nn, sz, r.roads, float(r.road_width), wl, road_d)
 	r["_road_dist"] = road_d
@@ -1421,6 +1468,13 @@ func _apply_result(job: Dictionary) -> void:
 	tunnels = res.get("tunnels", [])
 	_auto_holes = res.get("tunnel_holes", PackedByteArray())
 	_merge_holes()
+	play_area = res.get("play_area")
+	_area_line = PackedVector2Array()
+	_bare = res.get("bare", PackedByteArray())
+	_bare_m = int(res.get("bare_m", 0))
+	_bare_mark += 1
+	_grass_mean = float(res.get("grass_mean", 0.6))
+	_show_play_area()
 	outskirts = res.get("outskirts", {})
 	_edge_shape = res.get("edge", {})
 	river_surfaces = res.surfaces
@@ -3630,6 +3684,14 @@ func _grass_source() -> Dictionary:
 	var hm := zone_paint_res()
 	if _holes.size() == hm * hm:
 		holes = _holes
+	var grow_share := 1.0
+	if _bare.size() == _bare_m * _bare_m and _bare_m > 1:
+		# (nothing grows past the play area's margin or on a cleared pad: to the grass that
+		# is ground cut away, on a finer map than the holes are painted on)
+		var both := _bare_with_holes(holes, hm)
+		holes = both[0]
+		hm = _bare_m
+		grow_share = both[1]
 	var edge: VistaEdge = null
 	var reach := edge_reach() if recipe.seam_sides == 0 else 0.0
 	if reach > 0.0:
@@ -3638,11 +3700,38 @@ func _grass_source() -> Dictionary:
 		edge.set_rivers(river_surfaces)
 	var out := {"h": heights, "n": n, "size": size, "m": int(masks.m), "s0": masks.splat0, "s1": masks.splat1, "ed": masks.edges,
 		"holes": holes, "hole_m": hm, "water": water_level if water_level > -999.0 else -100000.0,
-		"density": clampf(recipe.grass_density, 0.0, 1.5), "plant_density": minf(recipe.plant_density, 1.0), "edge": edge, "reach": reach}
+		"density": clampf(recipe.grass_density, 0.0, 1.5), "plant_density": minf(recipe.plant_density, 1.0), "edge": edge, "reach": reach,
+		"grow_share": grow_share, "grass_mean": _grass_mean}
 	if edge != null and VistaFast.does_edge():
 		# (what the native library reads to work out the patches past the edge itself)
 		out["edge_data"] = edge.native_data()
 	return out
+
+
+var _bare := PackedByteArray()
+var _grass_mean := 0.6
+var _bare_m := 0
+var _bare_mark := 0
+var _bare_kept := []
+
+
+# The map of where nothing small grows (see VistaPlayArea.bare) with the holes cut in the
+# ground added to it, and the share of the map that is left to grow on. Kept until either changes.
+func _bare_with_holes(holes: PackedByteArray, hm: int) -> Array:
+	var key := [_bare_mark, hash(holes) if not holes.is_empty() else 0]
+	if _bare_kept.size() == 3 and _bare_kept[0] == key:
+		return [_bare_kept[1], _bare_kept[2]]
+	var out := _bare.duplicate()
+	var m := _bare_m
+	if holes.size() == hm * hm and hm > 1:
+		for j in m:
+			var hj := clampi(roundi(float(j) / (m - 1) * (hm - 1)), 0, hm - 1) * hm
+			for i in m:
+				if holes[hj + clampi(roundi(float(i) / (m - 1) * (hm - 1)), 0, hm - 1)] != 0:
+					out[j * m + i] = 255
+	var share := float(out.count(0)) / float(m * m)
+	_bare_kept = [key, out, share]
+	return [out, share]
 
 
 ## The ground's slope and hollows per height-map cell, worked out on the graphics card
@@ -4121,7 +4210,7 @@ func _on_look_changed(wet: float, snow: float, autumn: float, winter: float, win
 	var weather := recipe.weather
 	if sky():
 		weather = int(sky().settings.get("weather", weather))
-	var rain := 1.0 if weather in [3, 4] else 0.0
+	var rain := 1.0 if weather in VistaAtmosphere.RAINING else 0.0
 	mats.water.set_shader_parameter("rain", rain)
 	mats.river.set_shader_parameter("rain", rain)
 	# winter: lakes, ponds and calm rivers freeze over (and frozen water does not move)
@@ -4270,6 +4359,382 @@ func _place_boundary(parent: Node) -> void:
 			c.owner = parent.owner
 
 
+## The level laid over this map (the recipe's play area), or null when the whole map is played.
+var play_area: VistaPlayArea
+
+
+## Sets the play area from a picture (white, or opaque, is inside; the picture covers the
+## whole map, north at the top) or from a mask of `res` x `res` bytes. `res` cells a side:
+## 0 takes a cell of about 16 m.
+func set_play_area(from: Variant, res: int = 0) -> void:
+	if recipe == null:
+		return
+	if res <= 0:
+		res = clampi(roundi(recipe.map_size / (16.0 if recipe.map_size > 1024.0 else 8.0)), 16, 1024)
+	var mask := PackedByteArray()
+	if from is Image:
+		mask = VistaPlayArea.mask_from_image(from, res)
+	elif from is Texture2D:
+		mask = VistaPlayArea.mask_from_image((from as Texture2D).get_image(), res)
+	elif from is PackedByteArray and (from as PackedByteArray).size() == res * res:
+		mask = from
+	if mask.is_empty() or mask.count(0) == mask.size():
+		push_warning("Vista: that play area has nothing inside it.")
+		return
+	recipe.play_area = VistaPlayArea.pack(mask)
+	recipe.play_area_res = res
+	request_rebuild(1)
+
+
+## Takes the play area away: the whole map is played again.
+func clear_play_area() -> void:
+	if recipe == null:
+		return
+	recipe.play_area = PackedByteArray()
+	recipe.play_area_res = 0
+	request_rebuild(1)
+
+
+## Metres from the play area's edge at a local point: positive inside, negative outside.
+## Without a play area, the distance to the map's own edge.
+func play_area_depth(x: float, z: float) -> float:
+	if play_area != null:
+		return play_area.depth(x, z)
+	return size * 0.5 - maxf(absf(x), absf(z))
+
+
+# ---- painting the play area by hand (the Vista panel's brush)
+## The mask being painted: one byte a cell (255 inside), area_paint_res() cells a side.
+var area_paint := PackedByteArray()
+
+
+## Cells a side of the play area's mask: the recipe's, or about 16 m a cell for a new one
+## (8 m on maps of 1024 m and less, so a small level's edge is as fine).
+func area_paint_res() -> int:
+	if recipe != null and recipe.play_area_res > 1 and not recipe.play_area.is_empty():
+		return recipe.play_area_res
+	var cell := 16.0 if size > 1024.0 else 8.0
+	return clampi(roundi((recipe.map_size if recipe else size) / cell), 16, 1024)
+
+
+## The play area's mask as it stands in the recipe (all outside when there is none yet).
+func get_area_paint() -> PackedByteArray:
+	var n := area_paint_res()
+	var out := PackedByteArray()
+	if recipe != null and recipe.play_area_res == n and not recipe.play_area.is_empty():
+		out = recipe.play_area.decompress(n * n, FileAccess.COMPRESSION_ZSTD)
+	if out.size() != n * n:
+		out = PackedByteArray()
+		out.resize(n * n)
+	return out
+
+
+## Starts a stroke: the mask is read from the recipe. Returns it as it was (for undo).
+func begin_area_stroke() -> PackedByteArray:
+	area_paint = get_area_paint()
+	return area_paint.duplicate()
+
+
+## One dab of the play area's brush at a local point: `inside` adds to the area, else
+## takes away from it. Shows on the overlay at once; the land regrows on end_area_stroke().
+func paint_area(local_pos: Vector3, radius: float, inside: bool, square: bool = false) -> void:
+	var n := area_paint_res()
+	if area_paint.size() != n * n:
+		area_paint = get_area_paint()
+	var cell := size / float(n)
+	var ci := (local_pos.x + size * 0.5) / cell - 0.5
+	var cj := (local_pos.z + size * 0.5) / cell - 0.5
+	var rc := maxf(radius / cell, 0.6)
+	var v := 255 if inside else 0
+	for j in range(maxi(floori(cj - rc), 0), mini(ceili(cj + rc) + 1, n)):
+		for i in range(maxi(floori(ci - rc), 0), mini(ceili(ci + rc) + 1, n)):
+			var dd := maxf(absf(i - ci), absf(j - cj)) if square else Vector2(i - ci, j - cj).length()
+			if dd <= rc:
+				area_paint[j * n + i] = v
+	_area_overlay_rect(Rect2(local_pos.x - radius - cell, local_pos.z - radius - cell, (radius + cell) * 2.0, (radius + cell) * 2.0))
+
+
+## Ends a stroke: the mask goes into the recipe and the land regrows to it.
+func end_area_stroke() -> void:
+	set_area_paint(area_paint)
+
+
+## Sets the whole mask (undo and redo of a stroke, and the fill buttons). A mask with
+## nothing inside takes the play area away.
+func set_area_paint(data: PackedByteArray) -> void:
+	if recipe == null:
+		return
+	var n := area_paint_res()
+	if data.size() != n * n:
+		return
+	area_paint = data.duplicate()
+	if area_paint.count(0) == area_paint.size():
+		recipe.play_area = PackedByteArray()
+		recipe.play_area_res = 0
+	else:
+		recipe.play_area = VistaPlayArea.pack(area_paint)
+		recipe.play_area_res = n
+	if _area_overlay:
+		set_area_overlay(true)
+	request_rebuild(1, true)
+
+
+## A mask made in one go: 0 the whole map, 1 all land that is above the water, 2 the
+## present area turned inside out, 3 the present area grown by a cell, 4 shrunk by a cell.
+func area_fill(kind: int, from: PackedByteArray = PackedByteArray()) -> PackedByteArray:
+	var n := area_paint_res()
+	var cur := from if from.size() == n * n else get_area_paint()
+	var out := PackedByteArray()
+	out.resize(n * n)
+	var cell := size / float(n)
+	match kind:
+		0:
+			out.fill(255)
+		1:
+			for j in n:
+				for i in n:
+					var x := (i + 0.5) * cell - size * 0.5
+					var z := (j + 0.5) * cell - size * 0.5
+					var dry := (water_level < -999.0 or height_at(x, z) > water_level + 0.3) and water_surface_at(x, z) == -INF
+					out[j * n + i] = 255 if dry else 0
+		2:
+			for k in n * n:
+				out[k] = 0 if cur[k] != 0 else 255
+		_:
+			var grow := kind == 3
+			for j in n:
+				for i in n:
+					var hit := cur[j * n + i] != 0
+					for d in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+						var ii: int = clampi(i + d.x, 0, n - 1)
+						var jj: int = clampi(j + d.y, 0, n - 1)
+						var other := cur[jj * n + ii] != 0
+						hit = (hit or other) if grow else (hit and other)
+					out[j * n + i] = 255 if hit else 0
+	return out
+
+
+var _area_overlay := false
+
+
+## Shows the play area as a tint on the ground while its brush is in hand: what is outside
+## is darkened red, the inside is left as it is.
+func set_area_overlay(on: bool) -> void:
+	_area_overlay = on
+	if mats.is_empty():
+		return
+	if on:
+		var m := zone_paint_res()
+		_zone_img = Image.create_empty(m, m, false, Image.FORMAT_RGBA8)
+		_zone_img.fill(Color(0.75, 0.08, 0.05, 0.75))
+		_zone_tex = ImageTexture.create_from_image(_zone_img)
+		mats.terrain.set_shader_parameter("zone_overlay", _zone_tex)
+		if area_paint.size() != area_paint_res() * area_paint_res():
+			area_paint = get_area_paint()
+		_area_overlay_rect(Rect2(-size * 0.5, -size * 0.5, size, size))
+	mats.terrain.set_shader_parameter("overlay_on", 1.0 if on else 0.0)
+
+
+# Redraws the overlay over a rectangle of the map (local x and z) from the mask in hand.
+func _area_overlay_rect(rect: Rect2) -> void:
+	if not _area_overlay or _zone_img == null:
+		return
+	var m := _zone_img.get_width()
+	var n := area_paint_res()
+	if area_paint.size() != n * n:
+		return
+	var step := size / float(m - 1)
+	var cell := size / float(n)
+	var i0 := clampi(floori((rect.position.x + size * 0.5) / step), 0, m - 1)
+	var i1 := clampi(ceili((rect.end.x + size * 0.5) / step), 0, m - 1)
+	var j0 := clampi(floori((rect.position.y + size * 0.5) / step), 0, m - 1)
+	var j1 := clampi(ceili((rect.end.y + size * 0.5) / step), 0, m - 1)
+	var out_col := Color(0.75, 0.08, 0.05, 0.75)
+	var in_col := Color(0, 0, 0, 0)
+	for j in range(j0, j1 + 1):
+		var aj := clampi(int(j * step / cell), 0, n - 1) * n
+		for i in range(i0, i1 + 1):
+			_zone_img.set_pixel(i, j, in_col if area_paint[aj + clampi(int(i * step / cell), 0, n - 1)] != 0 else out_col)
+	if _zone_tex:
+		_zone_tex.update(_zone_img)
+
+
+## What a level still needs, in plain words: each entry {"ok": bool, "text": String}. For
+## the Check button on the Vista panel, and for a game's own start-up check.
+func level_check() -> Array:
+	var out := []
+	if recipe == null or heights.is_empty():
+		return [{"ok": false, "text": "The landscape is not built yet."}]
+	var start := Vector2.INF
+	for pl in recipe.places:
+		if int(pl.get("icon", 0)) == 1:
+			start = pl.get("pos", Vector2.ZERO)
+	if play_area == null:
+		out.append({"ok": true, "text": "No level painted: the player can walk the whole map."})
+	else:
+		var m2 := play_area.share * size * size
+		if m2 < 400.0:
+			out.append({"ok": false, "text": "The level is very small: paint more of the ground."})
+		elif m2 < 10000.0:
+			out.append({"ok": true, "text": "The level covers %d m²." % roundi(m2)})
+		else:
+			out.append({"ok": true, "text": "The level covers %.2f km²." % (m2 / 1e6)})
+	if start == Vector2.INF:
+		out.append({"ok": false, "text": "No start yet: pick Start here and click the ground."})
+	else:
+		var y := height_at(start.x, start.y)
+		var wet := (water_level > -999.0 and y < water_level) or water_surface_at(start.x, start.y) != -INF
+		out.append({"ok": not wet, "text": "The start is on dry ground." if not wet else "The start is under water: move it."})
+		if play_area != null:
+			var deep := play_area.depth(start.x, start.y)
+			out.append({"ok": deep > 3.0, "text": "The start is inside the level." if deep > 3.0 else "The start is outside the level (or right on its edge): move it, or paint the level round it."})
+		var steep := slope_at(start.x, start.y)
+		out.append({"ok": steep < 30.0, "text": "The start is on ground you can stand on." if steep < 30.0 else "The start is on a steep slope: move it."})
+	var has_cam := false
+	if is_inside_tree():
+		var top: Node = owner if owner != null else self
+		has_cam = not top.find_children("*", "Camera3D", true, false).is_empty()
+	var has_player := player_scene != null or has_cam
+	out.append({"ok": has_player, "text": "There is a character to walk with." if has_player else "No character: give the landscape a Player Scene (Vista Game panel), or put your own in the scene."})
+	out.append({"ok": collision_in_game, "text": "The ground is solid." if collision_in_game else "Collision is off: the player would fall through the ground."})
+	return out
+
+
+## Spots for the things of a level (cover, supplies, where enemies stand): up to `count`
+## points of the play area (of the whole map when there is none) on dry ground, `apart`
+## metres from each other at least. The same `seed_value` gives the same spots on the
+## same land. `opts`: "max_slope" (degrees, 14), "depth" (metres inside the edge, 15),
+## "avoid" (PackedVector2Array of x, z to keep `apart` from as well), "near" (Vector2) and
+## "radius" (only spots within that distance of that point). Local points on the ground.
+func find_sites(count: int, apart: float = 40.0, seed_value: int = 1, opts: Dictionary = {}) -> PackedVector3Array:
+	var out := PackedVector3Array()
+	if heights.is_empty() or count <= 0:
+		return out
+	var max_slope: float = opts.get("max_slope", 14.0)
+	var deep: float = opts.get("depth", 15.0)
+	var taken := PackedVector2Array(opts.get("avoid", PackedVector2Array()))
+	var box := Rect2(-size * 0.5, -size * 0.5, size, size)
+	if play_area != null and play_area.bounds.size.x > 0.0:
+		box = play_area.bounds
+	if opts.has("near"):
+		var c: Vector2 = opts["near"]
+		var rr: float = opts.get("radius", 100.0)
+		box = box.intersection(Rect2(c.x - rr, c.y - rr, rr * 2.0, rr * 2.0))
+		if box.size.x <= 0.0 or box.size.y <= 0.0:
+			return out
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_value * 7919 + 13
+	var tries := count * 600
+	var a2 := apart * apart
+	while out.size() < count and tries > 0:
+		tries -= 1
+		var x := rng.randf_range(box.position.x, box.end.x)
+		var z := rng.randf_range(box.position.y, box.end.y)
+		if play_area_depth(x, z) < deep:
+			continue
+		if opts.has("near") and Vector2(x, z).distance_to(opts["near"]) > float(opts.get("radius", 100.0)):
+			continue
+		var y := height_at(x, z)
+		if (water_level > -999.0 and y < water_level + 0.3) or water_surface_at(x, z) != -INF or is_hole(x, z):
+			continue
+		if slope_at(x, z) > max_slope:
+			continue
+		var ok := true
+		for t in taken:
+			if (t.x - x) * (t.x - x) + (t.y - z) * (t.y - z) < a2:
+				ok = false
+				break
+		if not ok:
+			continue
+		taken.append(Vector2(x, z))
+		out.append(Vector3(x, y, z))
+	return out
+
+
+# Walls along the play area's edge: upright faces from below the lowest ground to well
+# above the highest, hit from either side.
+func _place_area_walls(parent: Node) -> void:
+	var old := parent.get_node_or_null("PlayAreaWalls")
+	if old:
+		parent.remove_child(old)
+		old.free()
+	if play_area == null or recipe == null or not recipe.play_area_walls or heights.is_empty():
+		return
+	var line := play_area.outline()
+	if line.is_empty():
+		return
+	var lo := INF
+	var hi := -INF
+	for cr in chunk_range.values():
+		lo = minf(lo, (cr as Vector2).x)
+		hi = maxf(hi, (cr as Vector2).y)
+	if lo > hi:
+		lo = 0.0
+		hi = 100.0
+	lo -= 30.0
+	hi += 250.0
+	var faces := PackedVector3Array()
+	faces.resize(line.size() * 3)
+	for q in line.size() / 2:
+		var a := line[q * 2]
+		var b := line[q * 2 + 1]
+		var w := q * 6
+		faces[w] = Vector3(a.x, lo, a.y)
+		faces[w + 1] = Vector3(b.x, lo, b.y)
+		faces[w + 2] = Vector3(b.x, hi, b.y)
+		faces[w + 3] = Vector3(a.x, lo, a.y)
+		faces[w + 4] = Vector3(b.x, hi, b.y)
+		faces[w + 5] = Vector3(a.x, hi, a.y)
+	var shape := ConcavePolygonShape3D.new()
+	shape.backface_collision = true
+	shape.set_faces(faces)
+	var body := StaticBody3D.new()
+	body.name = "PlayAreaWalls"
+	var cs := CollisionShape3D.new()
+	cs.shape = shape
+	body.add_child(cs)
+	parent.add_child(body)
+	if parent.owner:
+		body.owner = parent.owner
+		cs.owner = parent.owner
+
+
+var _area_node: MeshInstance3D
+var _area_line := PackedVector2Array()
+
+
+# The play area's edge drawn on the ground, in the editor.
+func _show_play_area() -> void:
+	if not Engine.is_editor_hint() and not show_play_area_in_game:
+		return
+	if play_area == null:
+		if _area_node:
+			_area_node.visible = false
+		return
+	if _area_node == null:
+		_area_node = MeshInstance3D.new()
+		_area_node.mesh = ImmediateMesh.new()
+		var m := StandardMaterial3D.new()
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		m.albedo_color = Color(1.0, 0.82, 0.25)
+		m.no_depth_test = true
+		m.render_priority = 9
+		_area_node.material_override = m
+		_area_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_area_node.extra_cull_margin = 16384.0
+		add_child(_area_node, false, Node.INTERNAL_MODE_BACK)
+	_area_node.visible = true
+	var im: ImmediateMesh = _area_node.mesh
+	im.clear_surfaces()
+	var line := play_area.outline()
+	if line.is_empty():
+		return
+	im.surface_begin(Mesh.PRIMITIVE_LINES)
+	for p in line:
+		im.surface_add_vertex(Vector3(p.x, height_at(p.x, p.y) + 1.5, p.y))
+	im.surface_end()
+
+
 ## The collision for this landscape: the ground, bridges, walls, and the trunks, rocks and
 ## deadwood. `everywhere` makes a shape for every trunk and rock whatever obstacle_reach
 ## says (a baked scene needs them all).
@@ -4313,6 +4778,7 @@ func build_collision(everywhere: bool = false) -> Node3D:
 	root.add_child(body)
 	root.set_meta("ground_shape", shape)
 	_place_boundary(root)
+	_place_area_walls(root)
 	var decks := _bridge_collision()
 	if decks:
 		root.add_child(decks)
@@ -4532,6 +4998,19 @@ func spawn_point() -> Vector3:
 	return Vector3(0, height_at(0, 0) + 2.0, 0)
 
 
+## Which way the player faces at the start: towards the Start place's "look" (a point of
+## the map, x and z) when it has one, else north.
+func spawn_yaw() -> float:
+	for pl in recipe.places:
+		if int(pl.get("icon", 0)) == 1 and pl.has("look"):
+			var to: Vector2 = pl["look"]
+			var from: Vector2 = pl.get("pos", Vector2.ZERO)
+			var d := to - from
+			if d.length() > 0.01:
+				return atan2(-d.x, -d.y)
+	return 0.0
+
+
 func _maybe_spawn_walker() -> void:
 	if spawned_player != null or not spawn_player_in_game:
 		return
@@ -4539,7 +5018,7 @@ func _maybe_spawn_walker() -> void:
 	if cam != null and not (_walk_forced and player_scene != null):
 		return
 	var at := spawn_point()
-	var yaw := 0.0
+	var yaw := spawn_yaw()
 	if _walk_from != Vector3.INF:
 		var y := maxf(height_at(_walk_from.x, _walk_from.y), water_surface_at(_walk_from.x, _walk_from.y))
 		at = Vector3(_walk_from.x, y + 1.0, _walk_from.y)
@@ -4767,7 +5246,18 @@ func _start_game_extras() -> void:
 func minimap_info(_world_pos: Vector3) -> Dictionary:
 	if overview == null:
 		return {}
-	return {"image": overview, "center": global_position, "size": size, "basis": global_basis.orthonormalized()}
+	var info := {"image": overview, "center": global_position, "size": size, "basis": global_basis.orthonormalized()}
+	if play_area != null and play_area.bounds.size.x > 0.0:
+		# (a level: the map shows the level's own square, with its edge drawn)
+		var b := play_area.bounds.grow(40.0)
+		var side := minf(maxf(b.size.x, b.size.y), size)
+		var mid := b.get_center()
+		var corner := Vector2(clampf(mid.x - side * 0.5, -size * 0.5, size * 0.5 - side), clampf(mid.y - side * 0.5, -size * 0.5, size * 0.5 - side))
+		info["view"] = Rect2(corner, Vector2(side, side))
+		if _area_line.is_empty():
+			_area_line = play_area.outline()
+		info["outline"] = _area_line
+	return info
 
 
 ## The sound attached to a part of the landscape (see VistaAmbience.SLOTS), or null.

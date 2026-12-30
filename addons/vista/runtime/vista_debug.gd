@@ -967,7 +967,7 @@ func text() -> String:
 			var s: Dictionary = sky.settings
 			var tod := float(s.get("time_of_day", 12.0))
 			sky_line = "   ·   %02d:%02d  %s, %s" % [int(tod), int(fmod(tod, 1.0) * 60.0),
-				["clear", "hazy", "overcast", "rain", "storm", "snowfall", "fair"][clampi(int(s.get("weather", 0)), 0, 6)],
+				str(VistaAtmosphere.WEATHER_NAMES[clampi(int(s.get("weather", 0)), 0, VistaAtmosphere.WEATHER_NAMES.size() - 1)]).to_lower(),
 				["summer", "autumn", "winter"][clampi(int(s.get("season", 0)), 0, 2)]]
 		L.append("position %.0f, %.0f   height %.0f m   ·   facing %d°%s" % [g.x, g.z, g.y, roundi(yaw), sky_line])
 	L.append_array(_vista_lines)

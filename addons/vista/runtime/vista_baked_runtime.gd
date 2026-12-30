@@ -28,7 +28,7 @@ signal weather_changed(index: int)
 @export var grass_spacing := 0.6
 @export_range(0.0, 24.0) var time_of_day := 14.0
 @export_enum("Summer", "Autumn", "Winter") var season := 0
-@export_enum("Clear", "Hazy", "Overcast", "Rain", "Storm", "Snowfall", "Fair") var weather := 0
+@export_enum("Clear", "Hazy", "Overcast", "Rain", "Storm", "Snowfall", "Fair", "Mist", "Drizzle", "Heavy storm", "Blizzard", "Heavy snow", "Dust storm", "Toxic fog") var weather := 0
 @export_range(0.0, 1.0) var mist := 0.0
 @export var fog_distance := 900.0
 @export_enum("Low", "Medium", "High", "Ultra") var quality := 2

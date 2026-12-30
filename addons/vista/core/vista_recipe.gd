@@ -137,7 +137,8 @@ const ZONE_NAMES := ["Meadow", "Woodland", "Scrub", "Bare rock", "Sand", "Wetlan
 @export var features: Array = []
 ## Named places (points of interest): each {"name": String, "pos": Vector2 (x, z), "icon": int}.
 ## Icons: 0 pin, 1 start, 2 camp, 3 cave, 4 tower, 5 treasure, 6 town, 7 danger.
-## A place with the Start icon is where the player begins.
+## A place with the Start icon is where the player begins; give it "look": Vector2 (x, z)
+## for the point of the map the player faces there.
 @export var places: Array = []
 
 # ---------------------------------------------------------------- Details
@@ -174,6 +175,23 @@ const ZONE_NAMES := ["Meadow", "Woodland", "Scrub", "Bare rock", "Sand", "Wetlan
 ## Each entry: {"scene": String path or "builtin:name", "xform": Transform3D}
 @export var props: Array = []
 
+@export_group("Play area")
+## A level laid over the map: the part of it that is played, as a mask of cells (one byte
+## a cell, 255 inside, compressed; `play_area_res` cells a side, the first row along the
+## north edge). Empty: the whole map is played. See VistaPlayArea, and the landscape's
+## set_play_area() to make one from a picture.
+@export var play_area: PackedByteArray = PackedByteArray()
+@export var play_area_res: int = 0
+## Grass, small plants, bushes, rocks and deadwood carry on this far past the play area's
+## edge, so that the line the player is stopped at is not where the ground goes bare.
+@export_range(0.0, 400.0, 1.0, "suffix:m") var play_area_margin: float = 60.0
+## Trees carry on this far past the play area's edge (they are what is seen from inside).
+@export_range(0.0, 4000.0, 10.0, "suffix:m") var play_area_trees: float = 600.0
+## Walls along the play area's edge keep the player inside it (with the landscape's
+## collision in the game). Off: the area only limits what grows.
+@export var play_area_walls: bool = true
+@export_group("")
+
 # ---------------------------------------------------------------- Sculpting (compressed float32 deltas)
 @export var sculpt_data: PackedByteArray = PackedByteArray()
 @export var sculpt_res: int = 0
@@ -182,7 +200,8 @@ const ZONE_NAMES := ["Meadow", "Woodland", "Scrub", "Bare rock", "Sand", "Wetlan
 @export var time_of_day: float = 14.5
 ## 0 Summer, 1 Autumn, 2 Winter
 @export var season: int = 0
-## 0 Clear, 1 Hazy, 2 Overcast, 3 Rain, 4 Storm, 5 Snowfall, 6 Fair (scattered cloud)
+## 0 Clear, 1 Hazy, 2 Overcast, 3 Rain, 4 Storm, 5 Snowfall, 6 Fair (scattered cloud), 7 Mist,
+## 8 Drizzle, 9 Heavy storm, 10 Blizzard, 11 Heavy snow, 12 Dust storm, 13 Toxic fog
 @export var weather: int = 0
 @export var mist: float = 0.0
 @export var fog_distance: float = 900.0
@@ -234,6 +253,21 @@ const ZONE_NAMES := ["Meadow", "Woodland", "Scrub", "Bare rock", "Sand", "Wetlan
 ## Thin high cloud combed across the sky, above the weather's own clouds (0 none to 1).
 @export_range(0.0, 1.0, 0.01) var high_cloud: float = 0.5
 
+@export_group("Look")
+## The picture's colour grade: a push of the dark tones and of the bright tones towards a
+## colour (mid grey = none), done in the tone-mapping step, so it costs nothing.
+@export var grade_shadows: Color = Color(0.5, 0.5, 0.5)
+@export var grade_highlights: Color = Color(0.5, 0.5, 0.5)
+## How bright the picture is exposed (1 = as the light is).
+@export_range(0.25, 4.0, 0.01) var exposure: float = 1.0
+@export_range(0.5, 1.5, 0.01) var contrast: float = 1.0
+@export_range(0.0, 2.0, 0.01) var saturation: float = 1.0
+## How strongly the haze lights up towards the sun (0 none to 1).
+@export_range(0.0, 1.0, 0.01) var fog_sun_scatter: float = 0.15
+## Darkened corners, in the game only (0 none to 0.6).
+@export_range(0.0, 0.6, 0.01) var vignette: float = 0.0
+@export_group("")
+
 ## In the game, minutes for one full day (0 = the clock stands still).
 @export var day_length: float = 0.0
 ## In the game, the weather changes by itself every few minutes.
@@ -276,14 +310,16 @@ const STAGE_LIVE := ["time_of_day", "season", "weather", "mist", "fog_distance",
 	"tree_billboards", "places", "biome_name", "foliage_hue", "foliage_saturation", "foliage_tint", "bark_tint",
 	"rock_tint", "ground_saturation", "ground_colors", "sky_tint", "horizon_tint", "sun_tint", "fog_tint", "glow", "grass_glow",
 	"glow_color", "motes", "sky_body", "sky_body_color", "aurora", "aurora_color", "airless", "rock_beds", "sand_ripples",
-	"moon_phase", "high_cloud"]
+	"moon_phase", "high_cloud", "grade_shadows", "grade_highlights", "exposure", "contrast", "saturation", "fog_sun_scatter",
+	"vignette"]
 
 ## Settings that only move the details standing on the ground. A rebuild after one of these
 ## keeps the land, the water and the zones as they are (see VistaLandscape.reuse_ground).
 const STAGE_DETAILS := ["edge_blend", "edge_cover", "horizon_hills", "edge_thicket", "tree_density", "conifer_share", "palm_share", "tree_kinds", "shrub_density", "rock_density", "rock_formations",
 	"cliff_density", "holes", "holes_res", "floating_rocks", "surface_paint", "surface_res", "base_look", "litter_radius",
 	"grass_density", "plant_density", "ground_textures", "ground_normals", "tree_meshes", "shrub_mesh", "rock_mesh", "props",
-	"sculpt_data", "sculpt_res", "waterfalls", "deadwood"]
+	"sculpt_data", "sculpt_res", "waterfalls", "deadwood", "play_area", "play_area_res", "play_area_margin", "play_area_trees",
+	"play_area_walls"]
 
 ## The biome's look, as one list (copied between landscapes, mixed and saved together).
 const BIOME_LOOK := ["foliage_hue", "foliage_saturation", "foliage_tint", "bark_tint", "rock_tint", "ground_saturation", "ground_colors",
@@ -296,7 +332,8 @@ func sky_look() -> Dictionary:
 	return {"sky_tint": sky_tint, "horizon_tint": horizon_tint, "sun_tint": sun_tint, "fog_tint": fog_tint,
 		"glow": glow, "glow_color": glow_color, "motes": motes, "sky_body": sky_body,
 		"sky_body_color": sky_body_color, "aurora": aurora, "aurora_color": aurora_color, "airless": airless,
-		"moon_phase": moon_phase, "high_cloud": high_cloud}
+		"moon_phase": moon_phase, "high_cloud": high_cloud, "grade_shadows": grade_shadows, "grade_highlights": grade_highlights,
+		"exposure": exposure, "contrast": contrast, "saturation": saturation, "fog_sun_scatter": fog_sun_scatter, "vignette": vignette}
 
 
 static func stage_of(prop: String) -> int:

@@ -10,7 +10,14 @@ signal clouds_changed(cover: float, offset: Vector2)
 ## A lightning flash (for thunder).
 signal lightning
 
-const WEATHER_NAMES := ["Clear", "Hazy", "Overcast", "Rain", "Storm", "Snowfall", "Fair"]
+const WEATHER_NAMES := ["Clear", "Hazy", "Overcast", "Rain", "Storm", "Snowfall", "Fair",
+	"Mist", "Drizzle", "Heavy storm", "Blizzard", "Heavy snow", "Dust storm", "Toxic fog"]
+## Weathers in which snow falls, rain falls, lightning strikes, and those whose air has a
+## colour of its own (it multiplies the fog's).
+const SNOWING := [5, 10, 11]
+const RAINING := [3, 4, 8, 9]
+const LIGHTNING := {4: Vector2(4.0, 13.0), 9: Vector2(2.0, 7.0), 13: Vector2(5.0, 12.0)}
+const AIR_TINT := {12: Color(1.3, 0.98, 0.62), 13: Color(1.25, 0.8, 0.62)}
 const SEASON_NAMES := ["Summer", "Autumn", "Winter", "Spring"]
 # cloud cover, cloud darkness, sun strength, fog multiplier, wetness, wind, rain amount, snow fall
 const WEATHER := [
@@ -21,6 +28,13 @@ const WEATHER := [
 	[1.0, 0.88, 0.13, 3.2, 1.0, 2.3, 1.0, 0.0],
 	[0.95, 0.3, 0.3, 3.4, 0.0, 0.8, 0.0, 1.0],
 	[0.5, 0.0, 0.92, 1.0, 0.0, 0.95, 0.0, 0.0],     # fair: heaped clouds drifting across a blue sky
+	[0.6, 0.2, 0.6, 5.0, 0.1, 0.3, 0.0, 0.0],       # mist: still, thick air under thin cloud
+	[0.9, 0.35, 0.34, 4.4, 0.6, 0.6, 0.3, 0.0],     # drizzle: fine rain and mist together
+	[1.0, 0.97, 0.12, 3.6, 1.0, 2.6, 1.0, 0.0],     # heavy storm: the darkest sky, lightning twice as often
+	[1.0, 0.7, 0.2, 5.0, 0.0, 2.6, 0.0, 1.0],       # blizzard: snow driven by a gale, little to be seen
+	[1.0, 0.6, 0.24, 4.2, 0.0, 0.5, 0.0, 1.0],      # heavy snow: thick snowfall in calm air
+	[0.75, 0.45, 0.42, 5.5, 0.0, 2.6, 0.0, 0.0],    # dust storm: brown air and a hard wind
+	[1.0, 0.48, 0.4, 5.0, 0.0, 0.3, 0.0, 0.0],      # toxic fog: still, stained air, dry lightning
 ]
 
 var env: Environment
@@ -383,7 +397,75 @@ func apply(s: Dictionary, instant: bool) -> void:
 	_flash_timer = randf_range(3.0, 9.0)
 	if _wtimer <= 0.0:
 		_wtimer = _next_weather_time()
+	_apply_look()
 	_refresh()
+
+
+var _grade_key := 0
+var _vignette: ColorRect
+
+
+## The picture's look from the recipe: exposure, contrast, saturation, a colour grade (a
+## curve for each of red, green and blue handed to the tone-mapping step), how the haze
+## catches the sun, and darkened corners. With everything left as it comes, nothing of the
+## picture changes.
+func _apply_look() -> void:
+	var s := settings
+	var sh: Color = s.get("grade_shadows", Color(0.5, 0.5, 0.5))
+	var hi: Color = s.get("grade_highlights", Color(0.5, 0.5, 0.5))
+	var contrast: float = s.get("contrast", 1.0)
+	var saturation: float = s.get("saturation", 1.0)
+	var grey := Color(0.5, 0.5, 0.5)
+	var graded := not (sh.is_equal_approx(grey) and hi.is_equal_approx(grey))
+	env.tonemap_exposure = float(s.get("exposure", 1.0))
+	env.fog_sun_scatter = float(s.get("fog_sun_scatter", 0.15))
+	env.adjustment_enabled = graded or not is_equal_approx(contrast, 1.0) or not is_equal_approx(saturation, 1.0)
+	env.adjustment_contrast = contrast
+	env.adjustment_saturation = saturation
+	var key := hash([sh, hi]) if graded else 0
+	if key != _grade_key:
+		_grade_key = key
+		env.adjustment_color_correction = grade_curve(sh, hi) if graded else null
+	var vig: float = s.get("vignette", 0.0)
+	if vig > 0.001 and _vignette == null and not Engine.is_editor_hint() and DisplayServer.get_name() != "headless":
+		var layer := CanvasLayer.new()
+		layer.name = "Vignette"
+		layer.layer = -1
+		add_child(layer)
+		_vignette = ColorRect.new()
+		_vignette.set_anchors_preset(Control.PRESET_FULL_RECT)
+		_vignette.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var vm := ShaderMaterial.new()
+		vm.shader = load("res://addons/vista/shaders/vignette.gdshader")
+		_vignette.material = vm
+		layer.add_child(_vignette)
+	if _vignette:
+		(_vignette.material as ShaderMaterial).set_shader_parameter("strength", vig)
+		_vignette.visible = vig > 0.001
+
+
+## The colour grade as the 1D picture the environment's colour correction takes: black
+## stays black and white stays white; the dark tones are pushed most a third of the way up
+## and the bright ones two thirds of the way up, each towards its colour (mid grey: not at all).
+static func grade_curve(shadows: Color, highlights: Color) -> GradientTexture1D:
+	var g := Gradient.new()
+	var offsets := PackedFloat32Array()
+	var colors := PackedColorArray()
+	var sh := Vector3(shadows.r - 0.5, shadows.g - 0.5, shadows.b - 0.5) * 0.8
+	var hi := Vector3(highlights.r - 0.5, highlights.g - 0.5, highlights.b - 0.5) * 0.8
+	for i in 17:
+		var x := i / 16.0
+		var ws := x * (1.0 - x) * (1.0 - x) * 6.75
+		var wh := x * x * (1.0 - x) * 6.75
+		offsets.append(x)
+		colors.append(Color(clampf(x + sh.x * ws + hi.x * wh, 0.0, 1.0), clampf(x + sh.y * ws + hi.y * wh, 0.0, 1.0),
+			clampf(x + sh.z * ws + hi.z * wh, 0.0, 1.0)))
+	g.offsets = offsets
+	g.colors = colors
+	var tex := GradientTexture1D.new()
+	tex.gradient = g
+	tex.width = 256
+	return tex
 
 
 var _wt := []
@@ -406,7 +488,7 @@ func _set_targets(instant: bool) -> void:
 	_target.spring = 1.0 if season == 3 else 0.0
 	# still water freezes over in winter (about four minutes in the game), from its edges in
 	_target.ice = 1.0 if season == 2 else 0.0
-	var snowing := int(settings.get("weather", 0)) == 5
+	var snowing := int(settings.get("weather", 0)) in SNOWING
 	_target.snow = (1.0 if snowing else 0.85) if season == 2 else (0.6 if snowing else 0.0)
 	_target.puddle = clampf(float(_wt[6]) * 1.3, 0.0, 1.0)
 	if instant:
@@ -551,7 +633,8 @@ func _refresh() -> void:
 		env.fog_density = 1.0 / fog_d * float(w[3]) * (0.72 if float(w[3]) <= 1.01 else 1.0)
 		var ft: Color = s.get("fog_tint", Color.WHITE)
 		var fc := hor.lerp(Color(0.75, 0.78, 0.82), 0.3)
-		env.fog_light_color = Color(fc.r * ft.r, fc.g * ft.g, fc.b * ft.b)
+		var air: Color = AIR_TINT.get(int(s.get("weather", 0)), Color.WHITE)
+		env.fog_light_color = Color(fc.r * ft.r * air.r, fc.g * ft.g * air.g, fc.b * ft.b * air.b)
 	env.fog_light_energy = 0.85 if not night else 0.15
 	var mist := float(s.get("mist", 0.0))
 	env.fog_height = mist_height + 6.0
@@ -604,11 +687,11 @@ func _refresh() -> void:
 	_set_ultra(ultra)
 	# on Ultra the air always holds a little haze, so the sun throws shafts through trees
 	# (High has Ultra's haze and sun shafts too)
-	var vol := forward_plus and (ultra or quality == 2 or (quality >= 1 and (mist > 0.01 or wi in [1, 3, 4, 5])))
+	var vol := forward_plus and (ultra or quality == 2 or (quality >= 1 and (mist > 0.01 or (wi in [1, 3, 4, 5] or wi >= 7))))
 	if not _under:
 		env.volumetric_fog_enabled = vol
 	_vol_base = 0.0025 * float(w[3]) * (0.5 + mist)
-	if (ultra or quality == 2) and not (mist > 0.01 or wi in [1, 3, 4, 5]):
+	if (ultra or quality == 2) and not (mist > 0.01 or (wi in [1, 3, 4, 5] or wi >= 7)):
 		# clear weather on Ultra: only enough haze to carry the sun's shafts
 		_vol_base *= 0.14
 	env.volumetric_fog_density = _vol_base * _vol_alt
@@ -674,7 +757,8 @@ func _run_clock(delta: float) -> void:
 			_wtimer = _next_weather_time()
 			var wi := int(settings.get("weather", 0))
 			var winter := int(settings.get("season", 0)) == 2
-			var options: Array = [[1, 6, 6], [0, 6], [6, 0, 5 if winter else 3], [2, 4], [3], [2], [0, 0, 2]][clampi(wi, 0, 6)]
+			var options: Array = [[1, 6, 6], [0, 6], [6, 0, 5 if winter else 3], [2, 4], [3], [2], [0, 0, 2],
+				[1, 2], [3, 2], [4, 3], [5, 11], [5, 2], [1, 2], [7, 2]][clampi(wi, 0, WEATHER.size() - 1)]
 			var next: int = options[randi() % options.size()]
 			settings.weather = next
 			_wt = WEATHER[next].duplicate()
@@ -762,12 +846,13 @@ func _process(delta: float) -> void:
 			clouds_changed.emit(_cloud_cover, _cloud_off)
 			_cloud_t = 0.0
 
-	if int(settings.get("weather", 0)) == 4:
+	if LIGHTNING.has(int(settings.get("weather", 0))):
 		_flash_timer -= delta
 		if _flash_timer <= 0.0:
 			_flash = 1.0
 			lightning.emit()
-			_flash_timer = randf_range(4.0, 13.0)
+			var gap: Vector2 = LIGHTNING[int(settings.get("weather", 0))]
+			_flash_timer = randf_range(gap.x, gap.y)
 		if _flash > 0.0:
 			_flash = maxf(_flash - delta * 3.5, 0.0)
 			var f := _flash * (0.6 + 0.4 * sin(_flash * 40.0))
