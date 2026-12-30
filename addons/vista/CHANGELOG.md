@@ -160,3 +160,69 @@ quoted in the guide or in the code; where an entry below names one, it is such a
   player's camera: the lap's camera had been let go first. It now saves all three from
   the lap. The pictures in the repository's README are such pictures, taken on Ultra on
   an RTX 3080 Ti.
+- **2026-12-29** A level on the map: the **play area**. A mask over the map (a picture,
+  white inside; `recipe.play_area`, `landscape.set_play_area(image)`, or *Load play area
+  picture…* on the Create tab) says which part is played. Walls run along its edge with
+  the collision, cut on a slant where the mask's cells step. Grass, small plants, bushes,
+  rocks and deadwood are made to `play_area_margin` (60 m) past the edge and trees to
+  `play_area_trees` (600 m); patches of grass wholly outside are never listed for the
+  up-front work. `VistaPlayArea` gives a game `depth`, `near`, `inward` and `deepest`.
+  The rest of the map is still drawn, so the level needs no backdrop. A map without a
+  mask is as it was: `tests/same.gd` prints the numbers it did. `tests/area.gd` checks a
+  disc of 110 m on a 512 m map: 8,978 things placed on the whole map, 2,792 with the
+  area, none past its margins; 14,450 patches listed up front against 72,720.
+- **2026-12-29** **VistaGroundPad**: a node to put where a building stands. It levels the
+  ground to its height, clears what grows and can surface the ground as a footpath is,
+  each of the three on its own switch, with a blend back to the land round it. The
+  landscape reads the pads of its scene when it builds and builds again when one moves.
+- **2026-12-29** **The picture's look** in the recipe: exposure, contrast, saturation, a
+  colour grade of the dark and the bright tones (a curve in the tone-mapping step),
+  how strongly the haze is lit by the sun, and a vignette in the game. Left as they
+  come, the picture is what it was. The Start place takes `"look"`, the point of the map
+  the player faces.
+- **2026-12-29** A level can be made by hand on the panel. **Paint play area** and
+  **Erase** brush the area onto the ground (what is outside shows red; Whole map, Dry
+  land, Invert, Grow, Shrink, Save picture; each one undo step). **Add ground pad** puts
+  a VistaGroundPad where you click, with its radius, blend and three switches set on the
+  panel. **Face this way** sets where the player looks at the start. **Ready-made looks**
+  (`VistaLooks`): eleven sets of hour, weather and grade for a level, and Plain.
+- **2026-12-29** Seven more weathers, fourteen in all: mist, drizzle, heavy storm,
+  blizzard, heavy snow, dust storm and toxic fog. The last two colour the air; heavy
+  storm and toxic fog have lightning. Scenes saved with the first seven are unchanged.
+- **2026-12-30** `landscape.find_sites(count, apart, seed)`: dry, level spots of the play
+  area, apart from each other, the same for the same seed; and **Scatter in the play
+  area** on the Props tab, which puts the chosen prop on them (one undo step).
+- **2026-12-30** With a play area the minimap shows the level's own square, its edge in
+  gold, where it showed the whole map.
+- **2026-12-30** Quicker with a play area on a large map: what stands outside is dropped
+  a block of the map at a time, and the map of bare ground is filled a block at a time
+  (0.6 s to 0.06 to 0.18 s on a 4096 m map; the same things are left standing,
+  `tests/area.gd`).
+- **2026-12-30** The panel reworked for someone who has never built a level. A strip of
+  tools down the left of the 3D view (Land, Paint, Water, Lines, Things, Level) and a bar
+  along its bottom with the tool's name, what to do, and its size and strength: the
+  layout terrain tools usually have. The dock opens beside the Inspector at full height
+  on **Easy**, six numbered steps from an empty scene to a level you can walk (Simple and
+  All controls are now Easy and Everything). New on it: **Make a level for me** (the dry
+  land as the level, the start in the middle, the clock stopped: one undo step), **Start
+  here** (one click), and **Check my level**, which lists in plain words what is missing
+  (`landscape.level_check()`). A tool's buttons on the toolbar and on the dock light up
+  together.
+- **2026-12-30** The 3D view turns to the land: once when a new landscape has built,
+  and on **Show me my land** (Easy, step 1) or **Find land** (top of the toolbar). It
+  looks at the Start place when there is one, else at the middle of the level or of the
+  map. The editor has no call for moving its camera, so a hidden stand-in box is put
+  there, selected, and the view's own "focus selection" run on it.
+- **2026-12-30** Native library version 9 (Linux and Windows built here; the macOS
+  library in the repository is version 8 until the release workflow runs again, and
+  uses the GDScript for these two): `area_thin` and `area_beyond`, the per-thing test of
+  a play area and its map of bare ground. 87,043 things thinned and three maps made:
+  258 ms in GDScript, 8 ms in C++, the same to the last byte (`compare.gd`,
+  `native differing in all: 0`). On the 4096 m levels that is 0.4 to 0.7 s of each build.
+- **2026-12-30** On a map with a play area the benchmark's lap goes round the Start
+  place, inside the level where it can, where it went round the map's middle.
+- **2026-12-30** The guess of what making all the grass up front would take now reads how
+  much of the map's ground is grass, where it took every map for a meadow. A wooded or
+  dry map that was made as you walk for fear of memory is now made up front (on a
+  4096 m level in an autumn wood: 391,869 patches listed, none before). The guess is
+  never higher than it was.

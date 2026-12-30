@@ -16,6 +16,10 @@ The demo's forest on Ultra at 2560x1440 (RTX 3080 Ti), as the game draws it.
 
 Two of the invented biomes, rendered at High quality without a graphics card.
 
+![The editor: tools down the left of the 3D view, the Easy page on the right](docs/editor.jpg)
+
+In the editor: tools down the left of the 3D view, their settings along its bottom, and a dock that opens on **Easy**, six steps from an empty scene to a level you can walk. A level is a **play area** painted over the map (the player is kept inside it, and only it is grown), with **ground pads** under buildings, a start, and a look for the light and weather.
+
 ## Install
 
 1. Copy the `addons/vista` folder into your project's `addons` folder.

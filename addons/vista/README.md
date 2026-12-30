@@ -71,6 +71,25 @@ Each is made only of settings you can change yourself in the **Vista Biome** pan
 
 Maps can be 512 m, 1 km, 2 km or 4 km across. **Height detail: High** doubles the resolution of the ground but takes longer to build. 4 km maps always use the high resolution and are practical with **Erode on the graphics card** (on by default).
 
+## Easy: six steps to a level
+
+The **Landscape** dock sits beside the Inspector and opens on **Easy**: one page of six numbered steps, each a card with the few things it needs.
+
+1. **Shape the land.** Pick a place in the pictures and press the green button. *Another one* reshapes it, *Surprise me* picks a different kind of place. Size, Hills and Water are three sliders; Raise, Lower, Smooth and Flatten are brushes you drag on the ground.
+2. **Grow things.** Trees, Grass, Rocks: three sliders.
+3. **Make it a level.** *Make a level for me* takes all the dry land as the level, puts the start in the middle of it and stops the clock: one press, one undo step. Or paint the level yourself (*Paint level*, *Erase level*; outside shows red), click a *Flat spot for a building*, and *Put things down*.
+4. **Where the player starts.** *Start here* and *Face this way*: one click each.
+5. **Light and weather.** A ready-made **Look**, or the time of day, the season and the weather.
+6. **Play it.** *Check my level* says in plain words what is still missing (no start, the start under water or outside the level, no character). *Walk it* runs it.
+
+**Everything** shows all the tabs described below, and the Biome, Sounds and Game panels.
+
+## The tools in the 3D view
+
+With a landscape selected, a strip of tools runs down the left of the 3D view, in groups: **Land** (Raise, Lower, Smooth, Flatten), **Paint** (Zones, Colour), **Water** (Lake, River), **Lines** (Path, Wall), **Things** (put down, remove), **Level** (paint, erase, flat spot, Start, Face). Press one and drag or click on the ground; press it again, press **Done** or Esc to put it down. A bar along the bottom of the view names the tool in hand, says in a line what to do, and holds its settings: the brush's **Size** and **Strength**, the zone to paint, the thing to put down. Ctrl + mouse wheel changes the size. The same tools are on the dock's pages; whichever button you press, they light up together.
+
+`landscape.level_check()` gives a game the same list the Check button shows.
+
 ## The tabs
 
 - **World**: map size, detail, seed (**New variation** keeps the kind of place and gives you a new layout; **Surprise me** picks a random kind of place too), base height, whether the ground continues past the map edge, and how far the map's trees and ground cover carry on out there (**Edge blend**, see "The edge of the map"). It also holds **Neighbouring maps**, **Endless world** and **My landscapes** (all described below).
@@ -429,6 +448,42 @@ The map is a square, and stays one: what you shape, paint, walk on and bake is t
 - **Rough land stays rough.** Past a mountain or mesa map the land gets ridges of its own, so it does not turn into smooth slopes.
 - **Left at the edge:** paths and roads, reeds and driftwood, cliff rocks and scree, walls, props and named places. A sea round the map goes on as a sea.
 - **Where maps join** (neighbouring maps), nothing is placed over the join. The tiles of an endless world have no surroundings.
+
+## A level on the map (play area)
+
+A level is often only a part of the land round it: a strip of forest, a bay, a valley. Lay it over the map as a **play area** and the map stays the square it is, while the level is any shape inside it.
+
+- **Paint it.** On the **Create** tab, under *Play area*, pick **Paint play area** and drag on the ground; **Erase** (or Shift) takes away. While the brush is in hand, everything outside the area is tinted red. **Whole map** starts from everything (erase what is not played), **Dry land** takes all land out of the water, **Invert**, **Grow** and **Shrink** change the whole edge at once. Every stroke and button is one undo step, and the land regrows when you let go. A cell of the mask is 16 m (8 m on maps of 1024 m and less).
+- **Or load it.** **Load play area picture…** takes a picture of the map (north at the top, white or opaque inside; any size); **Save picture…** writes the area out, to touch up in a paint program. From code: `landscape.set_play_area(image)`, `clear_play_area()`. The edge shows as a yellow line in the editor.
+- **The player stays inside.** Walls run along the area's edge, from below the lowest ground to well above the highest, made with the landscape's collision (and kept in a baked scene). They follow the mask on a slant, not as a staircase of cells. Untick **Walls along its edge** to have the area only limit what grows.
+- **Only the level is grown.** Grass, small plants, bushes, rocks and deadwood stop **Plants past its edge** metres outside the area (60 m: the line the player is stopped at is not where the ground goes bare), trees **Trees past its edge** metres outside (600 m: they are what is seen from inside). Patches of grass that lie wholly outside are never worked out. On a 4096 m map with a level of 2.5 km² on it, that is a fifth of the grass and a quarter of the trees of the whole map.
+- **The land beyond stays.** The rest of the map is drawn as it is, at the detail its distance asks for, with Vista's own land past the map's edge behind it. It needs no painted backdrop.
+- **The minimap shows the level.** With a play area, the corner map is the level's own square with its edge drawn in gold, not the whole map.
+- **Spots for the level's things.** `landscape.find_sites(count, apart, seed)` gives that many points of the play area on dry, level ground, well inside the edge and at least `apart` metres from each other (and from any points you pass to avoid): for cover, supplies, where enemies stand. The same seed gives the same spots. On the **Props** tab, **Scatter in the play area** puts the chosen prop on such spots in one go.
+- **For your game's code:** `landscape.play_area` (a `VistaPlayArea`, or null) has `depth(x, z)` (metres from the edge, positive inside), `near(x, z, margin)`, `inward(x, z)` (which way is further in) and `deepest(around, radius)`; `landscape.play_area_depth(x, z)` works without an area too (the distance to the map's edge).
+
+### Ground pads
+
+Where a building or a set piece of your own stands on the land, pick **Add ground pad** on the Create tab and click the spot (Shift + click removes the nearest), or add a **VistaGroundPad** node yourself (anywhere in the scene: under the landscape, or inside the building's own scene). Within its **radius** the ground is levelled to the node's height, nothing grows, and with **Pave** it is surfaced as the landscape's footpaths are; over **blend** metres it goes back to the land as it was. Each of the three can be switched off (a pad that only clears, for a stack of crates on a slope), and **Enabled** off leaves the pad out for a building that is not in the level for now. The landscape reads its pads when it builds and builds again when one is moved or changed. The ring in the editor shows the levelled part and the blend.
+
+### The picture's look
+
+On the **Review** tab, under *The picture's look* (the recipe's Look group): **exposure**, **contrast**, **saturation**, a colour **grade** (a colour the dark tones are pushed towards and one for the bright tones; mid grey leaves them alone), how strongly the **haze is lit by the sun**, and **dark corners** (a vignette, in the game only). The grade is a curve handed to the tone-mapping step, so it costs nothing. Left as they come, nothing of the picture changes. A level at night wants the exposure raised; a storm wants the contrast up and the highlights warm.
+
+**Ready-made looks.** The first row of *The picture's look* puts a whole look on in one go: the hour, the weather, the grade and the rest, with the clock and the changing weather stopped as a level's are. There are eleven: dawn rain, desert dust, autumn dusk, tropical storm, snow at night, blizzard morning, ash and dust at night, cold drizzle, stained haze, a clear night for glowing things, and a violet afternoon; **Plain** takes the grade off again. From code: `VistaLooks.apply(recipe, "snow_night")`.
+
+**Weather.** Fourteen kinds: clear, hazy, overcast, rain, storm, snowfall, fair, and mist, drizzle, heavy storm (lightning twice as often), blizzard, heavy snow, dust storm (brown air) and toxic fog (stained air, dry lightning).
+
+**Where the level starts.** The player begins at the Start place. **Face this way** (Create tab) and a click on the ground sets which way they look; in the recipe that is `{"name": "Start", "pos": Vector2(x, z), "icon": 1, "look": Vector2(x, z)}`.
+
+### A level by hand, start to finish
+
+1. **Create** tab: pick the landscape and its size (a level of a few square kilometres wants 2048 or 4096 m), shape the land.
+2. **Paint play area** over the part that is played.
+3. **Add ground pad** where each building goes, then put the buildings there (Props tab, or your own nodes).
+4. Props tab, *Named places*: add a **Start**; Create tab: **Face this way**.
+5. **Review** tab: pick a ready-made look, or set the hour, the weather and the look yourself; set **Day length** to 0 for a level whose hour never changes.
+6. On the landscape node: **Hold Frame Rate** (120, say) and **Hold Min Scale** (0.7) keep the frame rate by lowering the render scale where the view is heavy.
 
 ## Weather on the ground, and wind
 
