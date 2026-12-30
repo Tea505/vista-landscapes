@@ -544,6 +544,76 @@ func _run():
 				print("native placing %-18s things %6d differing %d (own zones, palms and cut ground; %d of the zones' own layers)" % ["with own zones", zc[0], 0 if za == zb else 1, of_zones])
 			l2.queue_free()
 			await process_frame
+	# what stands outside a play area or on a cleared pad, and the map of bare ground (version 9)
+	if VistaFast.native9() != null:
+		var an := 96
+		var amask := PackedByteArray()
+		amask.resize(an * an)
+		var arng := RandomNumberGenerator.new()
+		arng.seed = 77
+		var blobs := []
+		for q in 7:
+			blobs.append(Vector3(arng.randf_range(15.0, 80.0), arng.randf_range(15.0, 80.0), arng.randf_range(6.0, 20.0)))
+		for j in an:
+			for i in an:
+				for bl in blobs:
+					if Vector2(i - bl.x, j - bl.y).length() < bl.z:
+						amask[j * an + i] = 255
+		var pa := VistaPlayArea.from_mask(amask, an, 1536.0)
+		var apads := [[Vector3(-120.3, 4.0, 77.7), 12.3, 8.1, true, true, false], [Vector3(300.0, 9.0, -410.5), 30.0, 0.0, false, true, true],
+			[Vector3(10.0, 0.0, 10.0), 5.0, 2.0, true, false, false]]
+		var bad_a := 0
+		var things := 0
+		var t_an := 0
+		var t_ag := 0
+		for round in 4:
+			var sa := {}
+			for kind in ["conifer", "shrub", "rock"]:
+				var per := {}
+				for cz in 6:
+					for cx in 6:
+						var buf := PackedFloat32Array()
+						var cnt := arng.randi_range(0, 400)
+						buf.resize(cnt * 16)
+						for q in cnt:
+							for f in 16:
+								buf[q * 16 + f] = arng.randf()
+							buf[q * 16 + 3] = (cx + arng.randf()) * 256.0 - 768.0
+							buf[q * 16 + 11] = (cz + arng.randf()) * 256.0 - 768.0
+						things += cnt
+						per[Vector2i(cx, cz)] = buf
+				sa[kind] = per
+			sa["trees_pos"] = []
+			var sb: Dictionary = sa.duplicate(true)
+			var use_pads: Array = apads if round % 2 == 0 else []
+			var use_area: VistaPlayArea = pa if round < 3 else null
+			var a0 := Time.get_ticks_usec()
+			VistaPlayArea.thin(sa, use_area, 40.0 + round * 7.5, 200.0 + round * 31.0, use_pads, 1536.0)
+			t_an += Time.get_ticks_usec() - a0
+			VistaFast.enabled = false
+			a0 = Time.get_ticks_usec()
+			VistaPlayArea.thin(sb, use_area, 40.0 + round * 7.5, 200.0 + round * 31.0, use_pads, 1536.0)
+			t_ag += Time.get_ticks_usec() - a0
+			VistaFast.enabled = true
+			var pa1 := []
+			var pb1 := []
+			_print_of(sa, pa1, [0])
+			_print_of(sb, pb1, [0])
+			if pa1 != pb1:
+				bad_a += 1
+		for spec in [[513, 60.0], [1025, 0.0], [257, 133.3]]:
+			var a1 := Time.get_ticks_usec()
+			var bn := pa.beyond(int(spec[0]), float(spec[1]))
+			t_an += Time.get_ticks_usec() - a1
+			VistaFast.enabled = false
+			a1 = Time.get_ticks_usec()
+			var bg := pa.beyond(int(spec[0]), float(spec[1]))
+			t_ag += Time.get_ticks_usec() - a1
+			VistaFast.enabled = true
+			if bn != bg:
+				bad_a += 1
+		bad_all += bad_a
+		print("native play area: %d things thinned in 4 rounds, 3 maps of bare ground, differing %d | native %.1f ms, gdscript %.1f ms" % [things, bad_a, t_an / 1000.0, t_ag / 1000.0])
 	print("native differing in all: ", bad_all)
 	quit(0 if bad_all == 0 else 1)
 

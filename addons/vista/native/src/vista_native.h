@@ -118,7 +118,16 @@ public:
 	int collision_fixed(const RID &p_body, const PackedFloat32Array &p_arr, int p_kind, const RID &p_stone, double p_stone_radius, const RID &p_post) const;
 
 	// Which version of these kernels this is (the GDScript side checks it).
-	int version() const { return 8; }
+	// VistaPlayArea.thin for one block of scattered things (version 9): the block (16
+	// floats a thing) without those further than `limit` metres outside the play area
+	// (dist: its distances, res x res cells over a map `size` metres wide; empty: no area)
+	// and without those on a pad kept clear (pads: x, z and reach of each).
+	PackedFloat32Array area_thin(const PackedFloat32Array &p_arr, const PackedFloat32Array &p_dist, int p_res, double p_size, double p_limit, const PackedFloat64Array &p_pads) const;
+	// VistaPlayArea.beyond (version 9): for m x m points across the map, 255 where the
+	// point lies further than `margin` metres outside the play area.
+	PackedByteArray area_beyond(const PackedFloat32Array &p_dist, int p_res, double p_size, int p_m, double p_margin) const;
+
+	int version() const { return 9; }
 };
 
 } // namespace godot

@@ -8,6 +8,8 @@
 
 #include "vista_native.h"
 
+#include <cstring>
+
 #include <godot_cpp/classes/fast_noise_lite.hpp>
 #include <godot_cpp/classes/random_number_generator.hpp>
 #include <godot_cpp/classes/physics_server3d.hpp>
@@ -72,6 +74,8 @@ void VistaNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("crown_data", "verts", "normals", "idx"), &VistaNative::crown_data);
 	ClassDB::bind_method(D_METHOD("collision_trunks", "body", "arr", "shapes", "other"), &VistaNative::collision_trunks);
 	ClassDB::bind_method(D_METHOD("collision_fixed", "body", "arr", "kind", "stone", "stone_radius", "post"), &VistaNative::collision_fixed);
+	ClassDB::bind_method(D_METHOD("area_thin", "arr", "dist", "res", "size", "limit", "pads"), &VistaNative::area_thin);
+	ClassDB::bind_method(D_METHOD("area_beyond", "dist", "res", "size", "m", "margin"), &VistaNative::area_beyond);
 	ClassDB::bind_method(D_METHOD("version"), &VistaNative::version);
 }
 
@@ -3801,6 +3805,116 @@ PackedFloat32Array VistaNative::divided(const PackedFloat32Array &p_a, double p_
 	float *o = out.ptrw();
 	for (int64_t k = 0; k < count; k++) {
 		o[k] = float(double(a[k]) / p_by);
+	}
+	return out;
+}
+
+
+// ------------------------------------------------------------------ the play area
+// VistaPlayArea.depth: the distance to the area's edge at a point, between the four cell
+// middles round it. The same sums in the same order as the script's, in doubles.
+static inline double area_depth(const float *dist, int res, double size, double cell, double x, double z) {
+	const double fx = (x + size * 0.5) / cell - 0.5;
+	const double fz = (z + size * 0.5) / cell - 0.5;
+	int i = int(Math::floor(fx));
+	int j = int(Math::floor(fz));
+	i = i < 0 ? 0 : (i > res - 2 ? res - 2 : i);
+	j = j < 0 ? 0 : (j > res - 2 ? res - 2 : j);
+	double tx = fx - double(i);
+	double tz = fz - double(j);
+	tx = tx < 0.0 ? 0.0 : (tx > 1.0 ? 1.0 : tx);
+	tz = tz < 0.0 ? 0.0 : (tz > 1.0 ? 1.0 : tz);
+	const int k = j * res + i;
+	const double a = double(dist[k]);
+	const double b = double(dist[k + 1]);
+	const double c = double(dist[k + res]);
+	const double d = double(dist[k + res + 1]);
+	const double top = a + (b - a) * tx;
+	const double bottom = c + (d - c) * tx;
+	return top + (bottom - top) * tz;
+}
+
+PackedFloat32Array VistaNative::area_thin(const PackedFloat32Array &p_arr, const PackedFloat32Array &p_dist, int p_res, double p_size, double p_limit, const PackedFloat64Array &p_pads) const {
+	const int64_t count = p_arr.size() / 16;
+	const bool has_area = p_res >= 2 && p_dist.size() == int64_t(p_res) * p_res;
+	const double cell = has_area ? p_size / double(p_res) : 1.0;
+	const float *arr = p_arr.ptr();
+	const float *dist = p_dist.ptr();
+	const double *pads = p_pads.ptr();
+	const int64_t pad_count = p_pads.size() / 3;
+	PackedFloat32Array out;
+	out.resize(count * 16);
+	float *o = out.ptrw();
+	int64_t w = 0;
+	for (int64_t q = 0; q < count; q++) {
+		const double x = double(arr[q * 16 + 3]);
+		const double z = double(arr[q * 16 + 11]);
+		if (has_area && area_depth(dist, p_res, p_size, cell, x, z) < -p_limit) {
+			continue;
+		}
+		bool on_pad = false;
+		for (int64_t p = 0; p < pad_count; p++) {
+			const double dx = x - pads[p * 3];
+			const double dz = z - pads[p * 3 + 1];
+			const double lim = pads[p * 3 + 2];
+			if (dx * dx + dz * dz < lim * lim) {
+				on_pad = true;
+				break;
+			}
+		}
+		if (on_pad) {
+			continue;
+		}
+		for (int f = 0; f < 16; f++) {
+			o[w + f] = arr[q * 16 + f];
+		}
+		w += 16;
+	}
+	out.resize(w);
+	return out;
+}
+
+PackedByteArray VistaNative::area_beyond(const PackedFloat32Array &p_dist, int p_res, double p_size, int p_m, double p_margin) const {
+	PackedByteArray out;
+	if (p_m < 2 || p_res < 2 || p_dist.size() != int64_t(p_res) * p_res) {
+		return out;
+	}
+	out.resize(int64_t(p_m) * p_m);
+	uint8_t *o = out.ptrw();
+	memset(o, 0, size_t(p_m) * size_t(p_m));
+	const float *dist = p_dist.ptr();
+	const double cell = p_size / double(p_res);
+	const double step = p_size / double(p_m - 1);
+	// (a block of points at a time, as the script does: see VistaPlayArea.beyond)
+	const int block = 16;
+	const double reach = step * double(block) * 0.7072 + cell;
+	for (int bj = 0; bj < p_m; bj += block) {
+		const int j1 = bj + block < p_m ? bj + block : p_m;
+		for (int bi = 0; bi < p_m; bi += block) {
+			const int i1 = bi + block < p_m ? bi + block : p_m;
+			const double d = area_depth(dist, p_res, p_size, cell,
+					(double(bi) + double(i1 - bi - 1) * 0.5) * step - p_size * 0.5,
+					(double(bj) + double(j1 - bj - 1) * 0.5) * step - p_size * 0.5);
+			if (d > -p_margin + reach) {
+				continue;
+			}
+			if (d < -p_margin - reach) {
+				for (int j = bj; j < j1; j++) {
+					for (int i = bi; i < i1; i++) {
+						o[int64_t(j) * p_m + i] = 255;
+					}
+				}
+				continue;
+			}
+			for (int j = bj; j < j1; j++) {
+				const double z = double(j) * step - p_size * 0.5;
+				for (int i = bi; i < i1; i++) {
+					if (area_depth(dist, p_res, p_size, cell, double(i) * step - p_size * 0.5, z) < -p_margin) {
+						o[int64_t(j) * p_m + i] = 255;
+					}
+				}
+			}
+		}
 	}
 	return out;
 }
