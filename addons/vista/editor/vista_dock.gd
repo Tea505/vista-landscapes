@@ -118,6 +118,8 @@ var _status: Label
 var _tabs: TabContainer
 var _tool_group := ButtonGroup.new()
 var _tool_buttons := {}
+var _tool_btn_list: Array = []
+signal tool_set(id: String, mode: int)
 var _hint: Label
 var _message := ""
 var _message_time := 0.0
@@ -131,6 +133,16 @@ var _neighbour_buttons := {}
 var _zone_opt: OptionButton
 var _zone_list: ItemList
 var _import_label: Label
+var _area_label: Label
+var _area_dialog: EditorFileDialog
+var _area_save_dialog: EditorFileDialog
+var scatter_count := 12
+var scatter_apart := 60.0
+var pad_radius := 12.0
+var pad_blend := 8.0
+var pad_flatten := true
+var pad_clear := true
+var pad_pave := false
 var _import_dialog: EditorFileDialog
 var _polyhaven: AcceptDialog
 
@@ -475,8 +487,8 @@ func _build_ui() -> void:
 	var mode_group := ButtonGroup.new()
 	for mi in 2:
 		var mbtn := Button.new()
-		mbtn.text = ["Simple", "All controls"][mi]
-		mbtn.tooltip_text = ["One page with the few controls most landscapes need.", "Every tab, and the Biome, Sounds and Game panels at the bottom of the editor."][mi]
+		mbtn.text = ["Easy", "Everything"][mi]
+		mbtn.tooltip_text = ["Six steps from an empty scene to a level you can walk in.", "Every tab, and the Biome, Sounds and Game panels at the bottom of the editor."][mi]
 		mbtn.toggle_mode = true
 		mbtn.button_group = mode_group
 		mbtn.button_pressed = simple_mode == (mi == 0)
@@ -852,6 +864,16 @@ func _heading(parent: Control, text: String) -> void:
 	parent.add_child(l)
 
 
+## A line of plain guidance that always shows (the Easy page's steps).
+func _say(parent: Control, text: String) -> void:
+	var l := Label.new()
+	l.text = text
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.add_theme_color_override("font_color", VistaStyle.text_muted())
+	l.add_theme_font_size_override("font_size", 12)
+	parent.add_child(l)
+
+
 func _note(parent: Control, text: String) -> void:
 	var l := Label.new()
 	l.text = text
@@ -1001,7 +1023,6 @@ func _tool_button(parent: Control, text: String, tool_id: String, mode: int, tip
 	var b := Button.new()
 	b.text = text
 	b.toggle_mode = true
-	b.button_group = _tool_group
 	b.tooltip_text = tip
 	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	b.toggled.connect(func(on):
@@ -1009,9 +1030,17 @@ func _tool_button(parent: Control, text: String, tool_id: String, mode: int, tip
 			_set_tool(tool_id, mode)
 		elif tool == tool_id and (mode < 0 or brush_mode == mode):
 			_set_tool(""))
-	_tool_buttons[tool_id + str(mode)] = b
+	# (a tool can have a button on several pages, and one on the 3D view's toolbar: they
+	# are all pressed and let go together, see _set_tool)
+	_tool_btn_list.append([b, tool_id, mode])
 	parent.add_child(b)
 	return b
+
+
+## A button for a tool that lives outside the dock (the 3D view's toolbar): pressed and
+## let go with the dock's own buttons for that tool.
+func register_tool_button(b: BaseButton, tool_id: String, mode: int) -> void:
+	_tool_btn_list.append([b, tool_id, mode])
 
 
 func _local_num(parent: Control, label: String, min_v: float, max_v: float, step: float, suffix: String, value: float, tip: String, cb: Callable) -> EditorSpinSlider:
@@ -1052,19 +1081,29 @@ func _apply_mode() -> void:
 		_find_box.visible = has and not simple_mode
 	if _more_row:
 		_more_row.visible = has and not simple_mode
+	# (the Easy page keeps the room for its steps: the map is under Everything, and what
+	# a tool does is said on the bar under the 3D view)
+	if _map_card:
+		_map_card.visible = has and not simple_mode
+	if _hint:
+		_hint.visible = _hint.text != "" and not simple_mode
 
 
-## The handful of controls most landscapes need, on one page.
+## The Easy page: six steps from an empty scene to a level you can walk in. Each step is
+## a card with the few things it needs; the tools are the same ones as on the 3D view's
+## toolbar and under Everything.
 func _tab_simple(t: VBoxContainer) -> void:
-	_heading(t, "Shape")
+	_heading(t, "1 · Shape the land")
+	_say(t, "Pick a place above and press the green button. Then change it here, or drag on the ground with a tool.")
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 6)
 	t.add_child(row)
-	var nv := _button(row, "New variation", "The same kind of place with a new seed.", func(): set_value("seed", randi() % 999999))
+	var nv := _button(row, "Another one", "The same kind of place, shaped differently.", func(): set_value("seed", randi() % 999999))
 	nv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var sm := _button(row, "Surprise me", "A random kind of landscape with a random seed (Ctrl+Z goes back).", func(): plugin.surprise_me())
+	var sm := _button(row, "Surprise me", "A random kind of landscape (Ctrl+Z goes back).", func(): plugin.surprise_me())
 	sm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_opt(t, "map_size", "Size", ["128 m", "256 m", "512 m", "1 km", "2 km", "4 km"], "Width and depth of the map.", [128.0, 256.0, 512.0, 1024.0, 2048.0, 4096.0])
+	_button(t, "Show me my land", "Turns the 3D view to look at the land (at the start, when there is one).", func(): plugin.frame_land())
+	_opt(t, "map_size", "Size", ["128 m (tiny)", "256 m (small)", "512 m", "1 km", "2 km (big)", "4 km (huge)"], "Width and depth of the map.", [128.0, 256.0, 512.0, 1024.0, 2048.0, 4096.0])
 	_num(t, "relief", "Hills", 0, 500, 1, " m", "How tall the hills and mountains grow.")
 	_simple_water = _spin(0, 70, 1, " %")
 	_simple_water.value_changed.connect(func(v):
@@ -1073,23 +1112,92 @@ func _tab_simple(t: VBoxContainer) -> void:
 		else:
 			set_values({"water_fill": v / 100.0}))
 	_labeled(t, "Water", _simple_water, "How much of the map lies under a sea or lake. 0 leaves it dry (rivers still run).")
-	_heading(t, "Cover")
-	_num(t, "forest_cover", "Trees", 0, 1, 0.01, "", "How much of the land is wooded. (How thickly the trees stand, and the rocks, are under All controls.)")
-	_num(t, "grass_density", "Grass", 0, 1.5, 0.01, "", "Grass density (0 turns grass off).")
-	_heading(t, "Light")
+	var srow := GridContainer.new()
+	srow.columns = 4
+	t.add_child(srow)
+	_tool_button(srow, "Raise", "sculpt", 0, "Drag on the ground to push it up.")
+	_tool_button(srow, "Lower", "sculpt", 1, "Drag on the ground to dig it down.")
+	_tool_button(srow, "Smooth", "sculpt", 2, "Drag to smooth bumps away.")
+	_tool_button(srow, "Flatten", "sculpt", 3, "Drag to level the ground to where you first clicked.")
+
+	_heading(t, "2 · Grow things")
+	_num(t, "forest_cover", "Trees", 0, 1, 0.01, "", "How much of the land is wooded.")
+	_num(t, "grass_density", "Grass", 0, 1.5, 0.01, "", "How thick the grass is (0 turns it off).")
+	_num(t, "rock_density", "Rocks", 0, 3, 0.01, "", "How many rocks and boulders lie about.")
+
+	_heading(t, "3 · Make it a level")
+	_say(t, "The level is where the player can walk. Paint it on the ground: outside turns red, and a wall keeps the player in.")
+	_button(t, "Make a level for me", "Takes all the dry land as the level, puts the start in the middle of it and stops the clock. Change anything afterwards.", func(): plugin.quick_level()).custom_minimum_size.y = 32
+	var arow := GridContainer.new()
+	arow.columns = 2
+	t.add_child(arow)
+	_tool_button(arow, "Paint level", "area", 0, "Drag on the ground to add to the level (hold Shift to take away).")
+	_tool_button(arow, "Erase level", "area", 1, "Drag on the ground to take away from the level.")
+	_tool_button(arow, "Flat spot for a building", "pad", -1, "Click where a building goes: the ground is levelled and cleared there. Shift + click removes one.")
+	_tool_button(arow, "Put things down", "prop", -1, "Click on the ground to place the thing picked under Everything, Props (a boulder to begin with).")
+
+	_heading(t, "4 · Where the player starts")
+	var prow := GridContainer.new()
+	prow.columns = 2
+	t.add_child(prow)
+	_tool_button(prow, "Start here", "start", -1, "Click the spot where the player begins.")
+	_tool_button(prow, "Face this way", "look", -1, "Click the spot the player looks towards at the start.")
+
+	_heading(t, "5 · Light and weather")
+	var lk := OptionButton.new()
+	lk.add_item("Pick a look…")
+	for lid in VistaLooks.ORDER:
+		lk.add_item(VistaLooks.NAMES[lid])
+		lk.set_item_tooltip(lk.item_count - 1, VistaLooks.NOTES[lid])
+	lk.add_item("Plain daylight")
+	lk.item_selected.connect(func(i):
+		if i <= 0:
+			return
+		if i > VistaLooks.ORDER.size():
+			set_values(VistaLooks.PLAIN.merged({"time_of_day": 14.5, "weather": 0}), "Look: plain daylight")
+		else:
+			set_values(VistaLooks.values(VistaLooks.ORDER[i - 1]), "Look: " + VistaLooks.NAMES[VistaLooks.ORDER[i - 1]])
+		lk.select(0))
+	_labeled(t, "Look", lk, "Sets the hour, the weather and the colours of the picture in one go.")
 	_num(t, "time_of_day", "Time of day", 0, 24, 0.05, " h", "Moves the sun. Sunrise is about 5:30, sunset about 19:30.")
 	_opt(t, "season", "Season", VistaAtmosphere.SEASON_NAMES, "Autumn colours, winter snow and bare branches, or spring blossom and fresh green.")
-	_opt(t, "weather", "Weather", VistaAtmosphere.WEATHER_NAMES, "Rain wets the ground; storms add wind and lightning.")
-	_heading(t, "Play")
+	_opt(t, "weather", "Weather", VistaAtmosphere.WEATHER_NAMES, "Rain wets the ground; storms add wind and lightning; snow whitens it.")
+
+	_heading(t, "6 · Play it")
+	_check_label = Label.new()
+	_check_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_check_label.add_theme_font_size_override("font_size", 12)
+	_check_label.visible = false
+	_button(t, "Check my level", "Looks for what a level still needs and says so in plain words.", func(): _show_check())
+	t.add_child(_check_label)
 	_opt(t, "quality", "Graphics", QUALITY_ITEMS, QUALITY_TIP, QUALITY_VALUES)
-	_button(t, "Walk it", "Saves the scene and runs it with your character (the Player scene under All controls, in the Vista Game panel, or one already in the scene).", func(): plugin.walk_it())
+	var wk := _button(t, "Walk it", "Saves the scene and runs it with your character (the Player scene in the Vista Game panel, or one already in the scene).", func(): plugin.walk_it())
+	wk.custom_minimum_size.y = 34
+	_primary(wk)
 	_button(t, "Bake for game", "Saves an ordinary scene with collision into res://vista_baked/. Instance it in your game.", func(): plugin.bake())
 	var more := Button.new()
-	more.text = "All controls…"
+	more.text = "Everything…"
 	more.flat = true
-	more.tooltip_text = "Sculpting, rivers, roads, zones, props, biomes, sounds and everything else."
+	more.tooltip_text = "Rivers, roads, zones, biomes, sounds and every other control."
 	more.pressed.connect(func(): set_simple_mode(false))
 	t.add_child(more)
+
+
+var _check_label: Label
+
+
+# What the level still needs, under the Check button: a tick or a cross a line.
+func _show_check() -> void:
+	if land == null or _check_label == null:
+		return
+	var lines := PackedStringArray()
+	var bad := 0
+	for it in land.level_check():
+		lines.append(("✓  " if it.ok else "✗  ") + str(it.text))
+		bad += 0 if it.ok else 1
+	_check_label.text = "\n".join(lines)
+	_check_label.visible = true
+	show_message("Your level is ready to walk." if bad == 0 else "%d thing%s to fix: see step 6." % [bad, "" if bad == 1 else "s"])
 
 
 const QUALITY_ITEMS := ["Auto", "Low", "Medium", "High", "Ultra", "Ultra, fast lighting"]
@@ -1125,6 +1233,47 @@ func _tab_world(t: VBoxContainer) -> void:
 	c2.toggled.connect(func(on): _set_node("own_sky_and_light", on))
 	_controls["@own_sky_and_light"] = c2
 	t.add_child(c2)
+	_heading(t, "Play area (a level on the map)")
+	_note(t, "A level is a part of the map. Paint it on the ground with the brush (what is outside shows red while you paint), or load a picture of it. The player is kept inside it, and plants are only grown in it and a little way round, so a level that is a strip of a large map costs what the strip costs. The edge shows as a yellow line.")
+	var arow := HBoxContainer.new()
+	t.add_child(arow)
+	_tool_button(arow, "Paint play area", "area", 0, "Drag on the ground to add to the play area (hold Shift to take away). The land regrows when you let go.")
+	_tool_button(arow, "Erase", "area", 1, "Drag on the ground to take away from the play area (hold Shift to add).")
+	_size_spins.append(_local_num(t, "Brush size", 1, 300, 0.5, " m", brush_size, "Radius of the brush (Ctrl + mouse wheel in the 3D view).", func(v): brush_size = v))
+	var frow := HBoxContainer.new()
+	t.add_child(frow)
+	_button(frow, "Whole map", "Starts from the whole map as the play area: erase what is not played.", func(): plugin.set_area_undoable(land.area_fill(0), "Play area: whole map"))
+	_button(frow, "Dry land", "The play area is all land above the sea and out of the lakes and rivers.", func(): plugin.set_area_undoable(land.area_fill(1), "Play area: dry land"))
+	_button(frow, "Invert", "Turns the play area inside out.", func(): plugin.set_area_undoable(land.area_fill(2), "Play area: invert"))
+	var grow := HBoxContainer.new()
+	t.add_child(grow)
+	_button(grow, "Grow", "Moves the whole edge outward by one cell.", func(): plugin.set_area_undoable(land.area_fill(3), "Play area: grow"))
+	_button(grow, "Shrink", "Moves the whole edge inward by one cell.", func(): plugin.set_area_undoable(land.area_fill(4), "Play area: shrink"))
+	_button(grow, "Save picture…", "Saves the play area as a black and white PNG (to edit in a paint program, or to keep).", _save_area)
+	_button(t, "Load play area picture…", "Pick a picture: white (or opaque) is the part that is played.", _open_area)
+	_area_label = Label.new()
+	_area_label.add_theme_color_override("font_color", Color(0.65, 0.65, 0.65))
+	t.add_child(_area_label)
+	_num(t, "play_area_margin", "Plants past its edge", 0, 400, 1, " m", "Grass, small plants, bushes and rocks carry on this far past the play area's edge.")
+	_num(t, "play_area_trees", "Trees past its edge", 0, 4000, 10, " m", "Trees carry on this far past the play area's edge: they are what is seen from inside.")
+	_check(t, "play_area_walls", "Walls along its edge", "Keeps the player inside the play area (with the landscape's collision in the game).")
+	_button(t, "Remove play area", "The whole map is played again.", func(): set_values({"play_area": PackedByteArray(), "play_area_res": 0}, "Remove play area"))
+	_heading(t, "Ground pads (under buildings)")
+	_note(t, "Where a building or a set piece of yours stands: the ground is levelled to the pad, nothing grows on it, and it can be surfaced. A pad is a node (VistaGroundPad): move it and change it in the Inspector like any other.")
+	_tool_button(t, "Add ground pad", "pad", -1, "Click on the ground to put a pad there. Shift + click removes the nearest pad.")
+	_local_num(t, "Radius", 1, 400, 0.5, " m", pad_radius, "The part that is levelled and cleared.", func(v): pad_radius = v)
+	_local_num(t, "Blend", 0, 150, 0.5, " m", pad_blend, "The width of the slope back to the natural ground.", func(v): pad_blend = v)
+	for spec in [["Level the ground", "pad_flatten", "Levels the ground to the height where you click."], ["Clear what grows", "pad_clear", "No trees, bushes, rocks, grass or plants on the pad."], ["Surface it", "pad_pave", "Surfaces the pad as the footpaths are (Edges tab, Paths)."]]:
+		var pc := CheckBox.new()
+		pc.text = spec[0]
+		pc.tooltip_text = spec[2]
+		pc.button_pressed = bool(get(spec[1]))
+		var prop_name: String = spec[1]
+		pc.toggled.connect(func(on): set(prop_name, on))
+		t.add_child(pc)
+	_heading(t, "Where the level starts")
+	_note(t, "The player begins at the Start place (Props tab, Named places). Pick Face this way and click on the ground: the player looks towards that spot at the start.")
+	_tool_button(t, "Face this way", "look", -1, "Click the spot the player looks towards at the start. Makes a Start place if there is none.")
 	_heading(t, "Neighbouring maps")
 	_note(t, "Adds another map beside this one. They share one world, so the land runs across the join without a seam.")
 	var grid := GridContainer.new()
@@ -1523,6 +1672,10 @@ func _tab_props(t: VBoxContainer) -> void:
 	t.add_child(g)
 	_tool_button(g, "Place", "prop", -1, "Click on the ground to place.")
 	_tool_button(g, "Remove", "prop_remove", -1, "Click near a prop to remove it.")
+	_note(t, "Scatter puts the chosen prop on many spots at once: dry, level ground inside the play area (the whole map when there is none), each well away from the others. For a level's cover, supplies and crates.")
+	_local_num(t, "How many", 1, 200, 1, "", scatter_count, "How many to place.", func(v): scatter_count = int(v))
+	_local_num(t, "Apart", 5, 500, 1, " m", scatter_apart, "The least distance between two of them, and from props already placed.", func(v): scatter_apart = v)
+	_button(t, "Scatter in the play area", "Places that many of the chosen prop on spots found by the landscape (one undo step).", func(): plugin.scatter_props(scatter_count, scatter_apart))
 	_button(t, "Remove all props", "Deletes every placed prop.", func(): plugin.set_props_undoable([]))
 	_heading(t, "Named places")
 	_note(t, "Mark spots your game can use: the player's start, camps, caves, treasure. They show on the minimap and the compass, and the landscape tells your game when the player reaches one (place_reached). Shift + click removes the nearest.")
@@ -1844,6 +1997,30 @@ func _tab_review(t: VBoxContainer) -> void:
 	_num(t, "mist", "Mist", 0, 1, 0.01, "", "Valley mist and sun shafts.")
 	_num(t, "fog_distance", "Fog distance", 150, 4000, 10, " m", "Roughly how far you can see on a clear day.")
 	_num(t, "cloud_shadows", "Cloud shadows", 0, 1, 0.01, "", "Shadows of clouds drifting over the land.")
+	_heading(t, "The picture's look")
+	_note(t, "A ready-made look sets the hour, the weather and everything below in one go, and stops the clock and the changing weather, as a level's are. Change any of it afterwards.")
+	var lk := OptionButton.new()
+	lk.add_item("Pick a look…")
+	for lid in VistaLooks.ORDER:
+		lk.add_item(VistaLooks.NAMES[lid])
+		lk.set_item_tooltip(lk.item_count - 1, VistaLooks.NOTES[lid])
+	lk.add_item("Plain (no grade)")
+	lk.item_selected.connect(func(i):
+		if i <= 0:
+			return
+		if i > VistaLooks.ORDER.size():
+			set_values(VistaLooks.PLAIN, "Look: plain")
+		else:
+			set_values(VistaLooks.values(VistaLooks.ORDER[i - 1]), "Look: " + VistaLooks.NAMES[VistaLooks.ORDER[i - 1]])
+		lk.select(0))
+	_labeled(t, "Ready-made", lk, "Looks for a level: dawn rain, desert dust, autumn dusk, tropical storm, snow at night, blizzard and more.")
+	_num(t, "exposure", "Exposure", 0.25, 4, 0.01, "", "How bright the picture is exposed (1 = as the light is). Raise it for a level at night.")
+	_num(t, "contrast", "Contrast", 0.5, 1.5, 0.01, "", "1 = as it comes.")
+	_num(t, "saturation", "Saturation", 0, 2, 0.01, "", "How strong the colours are (1 = as they come, 0 = grey).")
+	_color(t, "grade_shadows", "Shadows towards", "Pushes the dark tones towards this colour (mid grey = not at all).")
+	_color(t, "grade_highlights", "Highlights towards", "Pushes the bright tones towards this colour (mid grey = not at all).")
+	_num(t, "fog_sun_scatter", "Haze lit by the sun", 0, 1, 0.01, "", "How strongly the haze lights up towards the sun.")
+	_num(t, "vignette", "Dark corners", 0, 0.6, 0.01, "", "Darkens the corners of the picture, in the game only.")
 	_heading(t, "In the game")
 	_num(t, "day_length", "Day length", 0, 120, 0.5, " min", "Minutes for one full day and night. 0 keeps the time still.")
 	_check(t, "weather_changes", "Weather changes by itself", "Clear skies cloud over, rain comes and goes.")
@@ -1913,7 +2090,7 @@ func set_landscape(l: VistaLandscape) -> void:
 		((bp[1] as Control).get_node("Body") as Control).visible = has
 	_no_land.visible = not has
 	if _map_card:
-		_map_card.visible = has
+		_map_card.visible = has and not simple_mode
 	if _banner:
 		_banner.compact = has
 	_set_gallery_open(not has)
@@ -2067,15 +2244,20 @@ func _set_tool(id: String, mode: int = -1) -> void:
 	tool = id
 	if mode >= 0:
 		brush_mode = mode
+	for e in _tool_btn_list:
+		if is_instance_valid(e[0]):
+			(e[0] as BaseButton).set_pressed_no_signal(id != "" and id == e[1] and (int(e[2]) < 0 or int(e[2]) == brush_mode))
+	tool_set.emit(id, brush_mode)
 	if id == "":
-		for b in _tool_buttons.values():
-			b.set_pressed_no_signal(false)
 		if land and is_instance_valid(land):
 			land.set_brush(Vector3.ZERO, 0.0, false)
 	if plugin:
 		plugin.tool_changed()
 	match id:
 		"sculpt": _hint.text = "Drag on the ground to sculpt. Ctrl + wheel: brush size."
+		"area": _hint.text = ("Drag to add to the play area." if brush_mode == 0 else "Drag to take away from the play area.") + " Shift swaps. Ctrl + wheel: brush size."
+		"pad": _hint.text = "Click on the ground to add a ground pad. Shift + click removes the nearest."
+		"look": _hint.text = "Click the spot the player faces at the start."
 		"zone": _hint.text = "Drag to paint " + (VistaRecipe.ZONE_NAMES[zone_value - 1] if zone_value > 0 else "automatic") + ". Regrows when you let go."
 		"surface": _hint.text = ["Drag to paint colour on the ground.", "Drag to make the ground wet.", "Drag to clean painted colour and wetness off.",
 			"Drag to cut a hole through the ground (and its collision).", "Drag to close a hole."][clampi(brush_mode, 0, 4)] + " Ctrl + wheel: brush size."
@@ -2083,13 +2265,14 @@ func _set_tool(id: String, mode: int = -1) -> void:
 		"edit_lines": _hint.text = "Drag a point to move it. Shift + click a line to add a point. Right-click a point to delete it."
 		"pond": _hint.text = "Click in a hollow to fill it. Shift + click removes the nearest pond."
 		"place": _hint.text = "Click to mark a place. Shift + click removes the nearest one."
+		"start": _hint.text = "Click the spot where the player begins."
 		"lake": _hint.text = "Drag over the ground where the lake goes; let go to dig and fill it."
 		"stamp": _hint.text = "Click to press the landform in. Ctrl + mouse wheel changes its size."
 		"ramp": _hint.text = "Click where the slope starts, then where it ends. Esc cancels."
 		"prop": _hint.text = "Click on the ground to place."
 		"prop_remove": _hint.text = "Click near a prop to remove it."
 		_: _hint.text = ""
-	_hint.visible = _hint.text != ""
+	_hint.visible = _hint.text != "" and not simple_mode
 
 
 func _process(delta: float) -> void:
@@ -2195,6 +2378,9 @@ func refresh() -> void:
 		pim.fill(VistaLandscape.PLACE_COLORS[ic])
 		_place_list.add_item("%s  (%s)" % [pl.get("name", "?"), PLACE_ICONS[ic].get_slice(" ", 0)], ImageTexture.create_from_image(pim))
 	_import_label.text = ("Imported map: %d × %d samples" % [r.import_res, r.import_res]) if r.import_res > 0 and r.import_data.size() > 0 else "No imported map."
+	if _area_label:
+		var pa: VistaPlayArea = land.play_area
+		_area_label.text = ("Play area: %.2f km² of the map's %.2f" % [pa.share * r.map_size * r.map_size / 1e6, r.map_size * r.map_size / 1e6]) if pa != null and r.play_area_res > 0 else "No play area: the whole map is played."
 	_refresh_tree_kinds(r)
 	_fill_zone_options()
 	_zone_list.clear()
@@ -2356,6 +2542,56 @@ func _remove_zone() -> void:
 	arr.assign(land.recipe.custom_zones)
 	arr.remove_at(sel[0])
 	set_value("custom_zones", arr)
+
+
+# ================================================================== play area
+func _open_area() -> void:
+	if land == null:
+		return
+	if _area_dialog == null:
+		_area_dialog = EditorFileDialog.new()
+		_area_dialog.file_mode = EditorFileDialog.FILE_MODE_OPEN_FILE
+		_area_dialog.access = EditorFileDialog.ACCESS_FILESYSTEM
+		_area_dialog.title = "Load a play area picture"
+		_area_dialog.filters = PackedStringArray(["*.png, *.webp, *.jpg, *.jpeg, *.exr ; Images"])
+		_area_dialog.file_selected.connect(_area_file)
+		add_child(_area_dialog)
+	_area_dialog.popup_file_dialog()
+
+
+func _save_area() -> void:
+	if land == null:
+		return
+	if land.recipe.play_area_res < 2 or land.recipe.play_area.is_empty():
+		show_message("There is no play area to save yet.")
+		return
+	if _area_save_dialog == null:
+		_area_save_dialog = EditorFileDialog.new()
+		_area_save_dialog.file_mode = EditorFileDialog.FILE_MODE_SAVE_FILE
+		_area_save_dialog.access = EditorFileDialog.ACCESS_FILESYSTEM
+		_area_save_dialog.title = "Save the play area as a picture"
+		_area_save_dialog.filters = PackedStringArray(["*.png ; PNG"])
+		_area_save_dialog.file_selected.connect(func(path: String):
+			var n: int = land.recipe.play_area_res
+			var img := Image.create_from_data(n, n, false, Image.FORMAT_L8, land.get_area_paint())
+			var err := img.save_png(path)
+			show_message("Play area saved to %s." % path.get_file() if err == OK else "Could not write that file."))
+		add_child(_area_save_dialog)
+	_area_save_dialog.popup_file_dialog()
+
+
+func _area_file(path: String) -> void:
+	var img := Image.load_from_file(path)
+	if img == null or img.is_empty():
+		show_message("Could not read that picture.")
+		return
+	var res := clampi(roundi(land.recipe.map_size / (16.0 if land.recipe.map_size > 1024.0 else 8.0)), 16, 1024)
+	var mask := VistaPlayArea.mask_from_image(img, res)
+	if mask.count(0) == mask.size():
+		show_message("Nothing in that picture is white: there would be no play area.")
+		return
+	set_values({"play_area": VistaPlayArea.pack(mask), "play_area_res": res}, "Load play area")
+	show_message("Play area loaded from %s." % path.get_file())
 
 
 # ================================================================== height import

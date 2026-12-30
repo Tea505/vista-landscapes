@@ -3,6 +3,10 @@ extends EditorPlugin
 ## Vista Landscapes editor plugin: the Landscape dock and the viewport tools.
 
 const DockScript := preload("res://addons/vista/editor/vista_dock.gd")
+const ToolbarScript := preload("res://addons/vista/editor/vista_toolbar.gd")
+
+## The tools down the left of the 3D view and their settings along its bottom.
+var tools: RefCounted
 
 var dock: Control
 var _dock_wrap: Control
@@ -61,11 +65,18 @@ func _enter_tree() -> void:
 		_dock_wrap = ClassDB.instantiate("EditorDock")
 		_dock_wrap.set("title", "Landscape")
 		_dock_wrap.set("layout_key", "vista_landscape")
-		_dock_wrap.set("default_slot", ClassDB.class_get_integer_constant("EditorDock", "DOCK_SLOT_RIGHT_BL"))
+		# (beside the Inspector, the full height of the window: the Easy page's six steps need the room)
+		_dock_wrap.set("default_slot", ClassDB.class_get_integer_constant("EditorDock", "DOCK_SLOT_RIGHT_UL"))
 		_dock_wrap.add_child(dock)
 		call("add_dock", _dock_wrap)
 	else:
 		add_control_to_dock(DOCK_SLOT_RIGHT_UL, dock)
+	tools = ToolbarScript.new()
+	tools.call("build", dock)
+	tools.connect("found", func(): frame_land())
+	add_control_to_container(CONTAINER_SPATIAL_EDITOR_SIDE_LEFT, tools.get("side"))
+	add_control_to_container(CONTAINER_SPATIAL_EDITOR_BOTTOM, tools.get("bar"))
+	tools.call("set_shown", false)
 	# the biome, the sounds and the game settings: panels at the bottom, beside Output
 	set_bottom_panels(not dock.simple_mode)
 	EditorInterface.get_selection().selection_changed.connect(_on_selection)
@@ -82,6 +93,12 @@ func _exit_tree() -> void:
 	for bp in dock.bottom_panels:
 		if is_instance_valid(bp[1]):
 			(bp[1] as Control).queue_free()
+	if tools:
+		for c in [tools.get("side"), tools.get("bar")]:
+			if is_instance_valid(c):
+				remove_control_from_container(CONTAINER_SPATIAL_EDITOR_SIDE_LEFT if c == tools.get("side") else CONTAINER_SPATIAL_EDITOR_BOTTOM, c)
+				(c as Control).queue_free()
+		tools = null
 	if _dock_wrap:
 		call("remove_dock", _dock_wrap)
 		_dock_wrap.queue_free()
@@ -103,6 +120,8 @@ func _edit(object: Object) -> void:
 
 
 func _on_selection() -> void:
+	if _framing:
+		return      # (frame_land selects a stand-in for a moment: the landscape stays in hand)
 	var nodes := EditorInterface.get_selection().get_selected_nodes()
 	var found: VistaLandscape = null
 	for n in nodes:
@@ -118,6 +137,8 @@ func _select_land(l: VistaLandscape) -> void:
 	land = l
 	if dock:
 		dock.set_landscape(l)
+	if tools:
+		tools.call("set_shown", l != null)
 	if l and _dock_wrap and _dock_wrap.has_method("make_visible"):
 		_dock_wrap.call("make_visible")
 
@@ -129,7 +150,11 @@ func tool_changed() -> void:
 	if land and is_instance_valid(land):
 		if dock.tool == "":
 			land.set_brush(Vector3.ZERO, 0.0, false)
-		land.set_zone_overlay(dock.tool == "zone")
+		if dock.tool == "area":
+			land.set_area_overlay(true)
+		else:
+			land.set_area_overlay(false)
+			land.set_zone_overlay(dock.tool == "zone")
 		if dock.tool == "edit_lines":
 			_load_edit_lines()
 			_show_edit_lines()
@@ -155,6 +180,8 @@ func _forward_3d_gui_input(camera: Camera3D, event: InputEvent) -> int:
 				dock.ramp_width = clampf(dock.ramp_width * k, 2.0, 60.0)
 			else:
 				dock.brush_size = clampf(dock.brush_size * k, 1.0, 300.0)
+				if tools:
+					tools.call("size_changed")
 			_update_hover()
 			return EditorPlugin.AFTER_GUI_INPUT_STOP
 		if mb.button_index == MOUSE_BUTTON_LEFT:
@@ -192,7 +219,9 @@ func _ray_hit() -> Variant:
 
 func _brush_radius() -> float:
 	match dock.tool:
-		"sculpt", "zone", "stamp", "lake", "surface": return dock.brush_size
+		"sculpt", "zone", "stamp", "lake", "surface", "area": return dock.brush_size
+		"start", "look": return 1.2
+		"pad": return dock.pad_radius
 		"ramp": return dock.ramp_width * 0.5
 		"prop_remove": return 3.0
 		_: return 0.6
@@ -206,15 +235,18 @@ func _update_hover() -> void:
 	var col := Color(1.0, 0.75, 0.2)
 	match dock.tool:
 		"zone": col = Color(0.4, 1.0, 0.5)
+		"area": col = Color(1.0, 0.82, 0.25) if dock.brush_mode == 0 else Color(1.0, 0.3, 0.25)
+		"pad": col = Color(0.35, 0.95, 1.0)
+		"look": col = Color(1.0, 0.85, 0.3)
 		"surface": col = [dock.surface_color.lerp(Color.WHITE, 0.3), Color(0.35, 0.6, 1.0), Color(1, 1, 1), Color(1.0, 0.3, 0.3), Color(0.5, 1.0, 0.5)][dock.brush_mode]
 		"path", "river", "road", "wall", "fence", "hedge", "power": col = Color(0.4, 0.8, 1.0)
 		"pond": col = Color(0.3, 0.6, 1.0)
-		"place": col = Color(1.0, 0.85, 0.3)
+		"place", "start": col = Color(1.0, 0.85, 0.3)
 		"prop_remove": col = Color(1.0, 0.35, 0.3)
 		"lake": col = Color(0.3, 0.65, 1.0)
 		"stamp": col = Color(1.0, 0.55, 0.25)
 		"ramp": col = Color(0.85, 0.7, 1.0)
-	var sq: bool = dock.brush_square and dock.tool in ["sculpt", "zone", "lake", "surface"]
+	var sq: bool = dock.brush_square and dock.tool in ["sculpt", "zone", "lake", "surface", "area"]
 	land.set_brush(_hover, _brush_radius(), true, col, sq)
 
 
@@ -229,6 +261,14 @@ func _press(double: bool) -> void:
 			_stroke = true
 			_zone_before = land.get_zone_paint()
 			land.paint_zone(p, dock.brush_size, dock.zone_value, dock.paint_filter())
+		"area":
+			_stroke = true
+			_area_before = land.begin_area_stroke()
+			land.paint_area(p, dock.brush_size, _area_adds(), dock.brush_square)
+		"pad":
+			_add_pad(p)
+		"look":
+			_set_look(p)
 		"surface":
 			_stroke = true
 			land._ensure_surface()
@@ -290,6 +330,20 @@ func _press(double: bool) -> void:
 				dock.set_value("places", arr)
 		"prop":
 			_place_prop(p)
+		"start":
+			# (the Start place, wherever it was: there is only ever one)
+			var places: Array = land.recipe.places.duplicate(true)
+			var facing: Variant = null
+			for k in range(places.size() - 1, -1, -1):
+				if int(places[k].get("icon", 0)) == 1:
+					facing = places[k].get("look")
+					places.remove_at(k)
+			var st := {"name": "Start", "pos": Vector2(p.x, p.z), "icon": 1}
+			if facing != null:
+				st["look"] = facing
+			places.append(st)
+			dock.set_value("places", places)
+			dock.show_message("The player starts here.")
 		"prop_remove":
 			var i := land.nearest_prop(p, 4.0)
 			if i >= 0:
@@ -334,6 +388,9 @@ func _release() -> void:
 			urs.add_do_method(land, "set_surface_paint", land.get_surface_paint())
 			urs.add_undo_method(land, "set_surface_paint", _surface_before)
 			urs.commit_action(false)
+		"area":
+			var after: PackedByteArray = land.area_paint.duplicate()
+			set_area_undoable(after, "Paint play area", _area_before)
 		"zone":
 			land.end_zone_stroke()
 			var ur := get_undo_redo()
@@ -344,6 +401,13 @@ func _release() -> void:
 
 
 func _process(delta: float) -> void:
+	# (a landscape just made: the view turns to it once, when its first build is done)
+	if _frame_when_built != null:
+		if not is_instance_valid(_frame_when_built):
+			_frame_when_built = null
+		elif _frame_when_built.built_once and not _frame_when_built.is_busy() and _frame_when_built == land:
+			_frame_when_built = null
+			frame_land()
 	if not _stroke or land == null or not is_instance_valid(land) or dock == null:
 		return
 	_update_hover()
@@ -359,10 +423,215 @@ func _process(delta: float) -> void:
 			dock.brush_falloff, dock.brush_square)
 	elif dock.tool == "zone":
 		land.paint_zone(p, dock.brush_size, dock.zone_value, dock.paint_filter())
+	elif dock.tool == "area":
+		land.paint_area(p, dock.brush_size, _area_adds(), dock.brush_square)
 	elif dock.tool == "surface":
 		land.paint_surface(p, dock.brush_size, dock.brush_mode, dock.surface_color, dock.surface_strength * minf(delta * 20.0, 1.0), dock.brush_square)
 	elif dock.tool == "lake":
 		land.lake_paint(p, dock.brush_size, dock.brush_square)
+
+
+# ---------------------------------------------------------------- play area, pads, facing
+var _area_before := PackedByteArray()
+
+
+# Whether the play area's brush adds (Shift turns adding into taking away and back).
+func _area_adds() -> bool:
+	return (dock.brush_mode == 0) != Input.is_key_pressed(KEY_SHIFT)
+
+
+## Sets the play area's mask as one undo step (`before`: the mask it replaces; empty reads
+## it from the recipe).
+func set_area_undoable(mask: PackedByteArray, label: String, before: PackedByteArray = PackedByteArray()) -> void:
+	if land == null:
+		return
+	if before.is_empty():
+		before = land.get_area_paint()
+	var ur := get_undo_redo()
+	ur.create_action(label, UndoRedo.MERGE_DISABLE, land)
+	ur.add_do_method(land, "set_area_paint", mask)
+	ur.add_undo_method(land, "set_area_paint", before)
+	ur.add_do_method(dock, "refresh")
+	ur.add_undo_method(dock, "refresh")
+	ur.commit_action()
+
+
+## Turns the 3D view to look at the land: at the Start place when there is one, else at
+## the middle of the play area or of the map, from above and a little way off. The editor
+## has no call for moving its camera, so a stand-in box is put where the view should look,
+## selected, and the view's own "focus selection" is run on it; then the landscape is
+## selected again and the box is gone. Nothing of it is saved or undoable.
+func frame_land(span: float = 0.0) -> void:
+	if land == null or not is_instance_valid(land) or land.heights.is_empty() or _framing:
+		return
+	var vp := EditorInterface.get_editor_viewport_3d(0)
+	if vp == null or vp.get_parent() == null or vp.get_parent().get_parent() == null:
+		return
+	var holder := vp.get_parent().get_parent()
+	var surface: Control = null
+	for c in holder.get_children():
+		if c is Control and c != vp.get_parent() and c.get_class() == "Control":
+			surface = c
+			break
+	if surface == null:
+		return
+	var at := Vector2.ZERO
+	var wide := clampf(land.size * 0.35, 60.0, 500.0)
+	if land.play_area != null and land.play_area.bounds.size.x > 0.0:
+		at = land.play_area.bounds.get_center()
+		wide = clampf(maxf(land.play_area.bounds.size.x, land.play_area.bounds.size.y) * 0.6, 60.0, 800.0)
+	for pl in land.recipe.places:
+		if int(pl.get("icon", 0)) == 1:
+			at = pl.get("pos", Vector2.ZERO)
+			wide = minf(wide, 160.0)
+	if span > 0.0:
+		wide = span
+	_framing = true
+	var keep: VistaLandscape = land
+	var box := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(wide, wide * 0.25, wide)
+	box.mesh = bm
+	box.visible = false
+	box.name = "VistaLookHere"
+	land.add_child(box, false, Node.INTERNAL_MODE_BACK)
+	box.position = Vector3(at.x, maxf(land.height_at(at.x, at.y), land.water_level if land.water_level > -999.0 else -1e9) + wide * 0.1, at.y)
+	var sel := EditorInterface.get_selection()
+	sel.clear()
+	sel.add_node(box)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	if is_instance_valid(surface) and is_instance_valid(box):
+		var ev := InputEventKey.new()
+		ev.keycode = KEY_F
+		ev.physical_keycode = KEY_F
+		ev.pressed = true
+		surface.emit_signal("gui_input", ev)
+	await get_tree().process_frame
+	sel.clear()
+	if is_instance_valid(keep):
+		sel.add_node(keep)
+	if is_instance_valid(box):
+		box.queue_free()
+	await get_tree().process_frame
+	_framing = false
+	_on_selection()
+
+
+var _framing := false
+var _frame_when_built: VistaLandscape
+
+
+## "Make a level for me": all the dry land (drawn in a cell from the shores and the map's
+## edge) becomes the play area, the start goes to the spot of it furthest from any edge,
+## facing its middle, and the clock and the changing weather are stopped. One undo step.
+func quick_level() -> void:
+	if land == null or land.heights.is_empty():
+		return
+	var n: int = land.area_paint_res()
+	var mask: PackedByteArray = land.area_fill(4, land.area_fill(1))
+	if mask.count(0) == mask.size():
+		dock.show_message("There is no dry land to make a level of: lower the water first.")
+		return
+	var area := VistaPlayArea.from_mask(mask, n, land.size)
+	var at := area.deepest(area.bounds.get_center(), land.size)
+	var places: Array = land.recipe.places.duplicate(true)
+	for k in range(places.size() - 1, -1, -1):
+		if int(places[k].get("icon", 0)) == 1:
+			places.remove_at(k)
+	var st := {"name": "Start", "pos": at, "icon": 1}
+	var mid := area.bounds.get_center()
+	if mid.distance_to(at) > 5.0:
+		st["look"] = mid
+	places.append(st)
+	var ur := get_undo_redo()
+	ur.create_action("Make a level", UndoRedo.MERGE_DISABLE, land)
+	ur.add_do_method(land, "set_area_paint", mask)
+	ur.add_undo_method(land, "set_area_paint", land.get_area_paint())
+	for pair in [["places", places], ["day_length", 0.0], ["weather_changes", false]]:
+		ur.add_do_method(land, "set_param", pair[0], pair[1])
+		ur.add_undo_method(land, "set_param", pair[0], land.recipe.get(pair[0]))
+	ur.add_do_method(dock, "refresh")
+	ur.add_undo_method(dock, "refresh")
+	ur.commit_action()
+	dock.show_message("Level made: %.2f km², the start in the middle of it. Walk it, or change it with the tools." % (area.share * land.size * land.size / 1e6))
+
+
+# A VistaGroundPad at the clicked spot, under a "Pads" node beside the landscape (made
+# when the first pad is), with the dock's settings. Shift + click removes the nearest.
+func _add_pad(p: Vector3) -> void:
+	var scene_root := EditorInterface.get_edited_scene_root()
+	if scene_root == null:
+		return
+	var ur := get_undo_redo()
+	if Input.is_key_pressed(KEY_SHIFT):
+		var best: VistaGroundPad = null
+		var best_d := 1e9
+		for nd in land.get_tree().get_nodes_in_group(VistaGroundPad.GROUP):
+			var pd := nd as VistaGroundPad
+			if pd == null or not scene_root.is_ancestor_of(pd):
+				continue
+			var d := Vector2(land.to_local(pd.global_position).x - p.x, land.to_local(pd.global_position).z - p.z).length()
+			if d < best_d and d < pd.radius + pd.blend + 4.0:
+				best_d = d
+				best = pd
+		if best == null:
+			dock.show_message("No ground pad there.")
+			return
+		var parent := best.get_parent()
+		ur.create_action("Remove ground pad", UndoRedo.MERGE_DISABLE, scene_root)
+		ur.add_do_method(parent, "remove_child", best)
+		ur.add_undo_method(parent, "add_child", best, true)
+		ur.add_undo_method(best, "set_owner", scene_root)
+		ur.add_undo_reference(best)
+		ur.commit_action()
+		return
+	var holder: Node = land.get_node_or_null("Pads")
+	if holder == null and land != scene_root and land.get_parent() != null:
+		holder = land.get_parent().get_node_or_null("Pads")
+	ur.create_action("Add ground pad", UndoRedo.MERGE_DISABLE, scene_root)
+	if holder == null:
+		holder = Node3D.new()
+		holder.name = "Pads"
+		var under: Node = land.get_parent() if land != scene_root and land.get_parent() != null else land
+		ur.add_do_method(under, "add_child", holder, true)
+		ur.add_do_method(holder, "set_owner", scene_root)
+		ur.add_do_reference(holder)
+		ur.add_undo_method(under, "remove_child", holder)
+		if under != land:
+			# (beside the landscape: at the landscape's own place, so a pad's position is the map's)
+			(holder as Node3D).transform = land.transform
+	var pad := VistaGroundPad.new()
+	pad.name = "GroundPad"
+	pad.radius = dock.pad_radius
+	pad.blend = dock.pad_blend
+	pad.flatten = dock.pad_flatten
+	pad.clear_plants = dock.pad_clear
+	pad.pave = dock.pad_pave
+	pad.position = Vector3(p.x, land.height_at(p.x, p.z), p.z)
+	ur.add_do_method(holder, "add_child", pad, true)
+	ur.add_do_method(pad, "set_owner", scene_root)
+	ur.add_do_reference(pad)
+	ur.add_undo_method(holder, "remove_child", pad)
+	ur.commit_action()
+	dock.show_message("Ground pad added: move it or change it in the Inspector. Shift + click removes one.")
+
+
+# The Start place faces the clicked spot (a Start is made where the player would begin
+# when there is none yet).
+func _set_look(p: Vector3) -> void:
+	var arr: Array = land.recipe.places.duplicate(true)
+	var at := -1
+	for k in arr.size():
+		if int(arr[k].get("icon", 0)) == 1:
+			at = k
+	if at < 0:
+		var sp: Vector3 = land.spawn_point()
+		arr.append({"name": "Start", "pos": Vector2(sp.x, sp.z), "icon": 1})
+		at = arr.size() - 1
+	arr[at]["look"] = Vector2(p.x, p.z)
+	dock.set_value("places", arr)
+	dock.show_message("The player will face that way at the start.")
 
 
 ## One undo step for a sculpt change made since begin_stroke() (stamps, slopes, lakes).
@@ -685,6 +954,39 @@ func _place_prop(p: Vector3) -> void:
 	set_props_undoable(list)
 
 
+## The Props tab's "Scatter": the chosen prop put on `count` spots of the play area (of
+## the whole map when there is none), found by the landscape's find_sites(). One undo step.
+func scatter_props(count: int, apart: float) -> void:
+	if land == null:
+		return
+	var src := ""
+	if dock.prop_source < dock.PROP_BUILTINS.size():
+		src = dock.PROP_BUILTINS[dock.prop_source]
+	else:
+		for s in EditorInterface.get_selected_paths():
+			if s.get_extension() in ["tscn", "scn", "glb", "gltf", "blend", "fbx", "obj", "res", "tres"]:
+				src = s
+				break
+		if src == "":
+			dock.show_message("Select a .tscn, .glb or mesh in the FileSystem dock first.")
+			return
+	var list := land.recipe.props.duplicate(true)
+	var avoid := PackedVector2Array()
+	for pr in list:
+		var o: Vector3 = (pr.get("xform", Transform3D()) as Transform3D).origin
+		avoid.append(Vector2(o.x, o.z))
+	var spots: PackedVector3Array = land.find_sites(count, apart, randi(), {"avoid": avoid})
+	if spots.is_empty():
+		dock.show_message("No dry, level spot found that far from the others: try fewer, or closer together.")
+		return
+	for p in spots:
+		var yaw := randf() * TAU if dock.prop_turn else 0.0
+		var sc := randf_range(dock.prop_scale.x, maxf(dock.prop_scale.x, dock.prop_scale.y))
+		list.append({"scene": src, "xform": Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3(sc, sc, sc)), p)})
+	set_props_undoable(list)
+	dock.show_message("%d placed%s." % [spots.size(), "" if spots.size() == count else " (no room for more that far apart)"])
+
+
 func set_props_undoable(list: Array) -> void:
 	if land == null:
 		return
@@ -845,7 +1147,8 @@ func create_landscape(preset: String) -> void:
 	ur.commit_action()
 	EditorInterface.get_selection().clear()
 	EditorInterface.get_selection().add_node(node)
-	dock.show_message("Building… then press F in the 3D view to frame the landscape. Hold the right mouse button and use WASD to fly.")
+	dock.show_message("Building… the view turns to your land when it is ready. Hold the right mouse button and use WASD to fly.")
+	_frame_when_built = node
 
 
 func _recipe_for(preset: String) -> VistaRecipe:
